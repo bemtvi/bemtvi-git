@@ -3,7 +3,8 @@ panvimdoc — run `scripts/gen-vimdoc.sh` after editing. -->
 
 Git integration for bemtvi. Its features compare against one diff base you choose.
 
-`:GitDiff` shows a file's diff against that base in its own tab, unified or side by side, and
+`:GitDiff` shows a file's diff against that base in its own tab, unified or side by side,
+`:GitDiffSplit` puts the base beside the buffer you're editing, lined up, and
 `:GitConflict` lays a conflicted file's two sides over the result to choose from. `:GitBlame`
 shows who last changed each line, and `:GitShow` a file as any revision has it.
 `:GitChanges` opens a picker of every changed file: staged, unstaged, deleted and renamed files first, then untracked files, newest
@@ -24,6 +25,7 @@ branch under review can compare against `origin/main` while every other session 
 ```
 :GitChanges              Pick a file changed against the diff base.
 :GitDiff [file]          Show a file's diff against the diff base (default: this buffer's).
+:GitDiffSplit            Edit this buffer with the file at the diff base beside it (again: close).
 :GitConflict             Resolve this buffer's merge conflicts, side by side.
 :GitBlame [file]         Blame a file (default: this buffer's): who last changed each line.
 :GitShow [rev[:path]]    Show a file as a revision has it, read-only.
@@ -100,6 +102,36 @@ lines keep it. The change marks in a buffer and the conflict view's sides do the
 diff opens; the keys change only the diff on screen. A diff that compares against the diff base
 opens again against the new base when `git.base` or `git.merge_base` changes. `:GitDiff` with no
 argument in a diff pane diffs the same file again.
+
+# Editing beside the base
+
+`:GitDiffSplit` splits the current window: the buffer stays on the left, editable as always, and
+the file at the diff base opens on its right, read-only and lined up row for row with it, like
+vimdiff:
+
+```
+ your buffer (editable)   │ HEAD (read-only)
+ 1  fn main() {           │ 1  fn main() {
+~2      run(safe);        │-2      run(fast);
++3      log();            │    ╌╌╌╌╌╌╌╌╌╌╌╌
+ 4  }                     │ 3  }
+```
+
+Where the buffer has lines the base doesn't, the base shows a filler row (`╌`); where the base
+has lines the buffer doesn't, the buffer shows filler lines drawn between its own, which are
+never part of its text. The base is numbered in the gutter, its removed and changed lines are
+tinted red and signed `-`, and the characters that changed are marked on both sides; the buffer
+keeps its change marks. The base follows your edits as you type, your writes, and a change of
+`git.base` or `git.merge_base`.
+
+The two panes scroll and move their cursors together, by the line. A removed block on the base's
+side is one run of fillers in the buffer, which shows whole or not at all: scrolling the base into
+it moves past it, or to its start when scrolling up. While the split is up neither window wraps
+or slides (that would undo the alignment); the buffer's window gets its own settings back when it
+closes.
+
+`:GitDiffSplit` again closes it, as do `q` in the base, closing either window, and showing
+another buffer in the left one. Closing leaves the buffer exactly as it was.
 
 # Conflict view
 
@@ -311,6 +343,7 @@ gc.list(dir)      -- promise of { root, files }: the rows the picker shows
 gc.diff(spec)     -- promise: open a diff (what :GitDiff runs)
 gc.conflict(buf)  -- promise: open the conflict view on a buffer (what :GitConflict runs)
 gc.blame(spec)    -- promise: blame { file, rev? } in a new tab (what :GitBlame runs)
+require("bemtvi-git.split").toggle()  -- promise: what :GitDiffSplit runs
 ```
 
 `diff(spec)` takes:

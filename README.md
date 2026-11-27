@@ -7,6 +7,8 @@ you choose, per workspace if you like.
   newest first.
 - **`:GitDiff`** — a file's diff against the base in its own tab, unified or side by side, with
   collapsed context, the changed characters marked, and syntax colours for both versions.
+- **`:GitDiffSplit`** — edit the buffer with the file at the base beside it, lined up row for
+  row like vimdiff, following your edits.
 - **`:GitConflict`** — a conflicted file's two sides over the result; `co` / `ct` / `cb` write a
   choice into the buffer, `cu` takes it back.
 - **`:GitBlame`** and **`:GitShow`** — who last changed each line, headed by commit in the gutter;

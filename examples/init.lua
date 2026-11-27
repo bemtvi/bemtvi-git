@@ -34,6 +34,12 @@
 --      type `q`               see: the diff closes, back where you were
 --    In the `<Space>gc` picker, `<C-o>` opens the highlighted file's diff the same way.
 --
+-- 4b. Editing beside the base.
+--      type `<Space>gs`       see: README.md stays on the left, editable; HEAD's version opens
+--                             on the right, lined up, a `╌` filler opposite your added line
+--      type `ggOmore<Esc>`    see: the base follows: another filler at its top
+--      type `<Space>gs`       see: the base closes; your edits are still in the buffer
+--
 -- 5. Merge conflicts, on a sample left mid-merge (examples/conflict.py: five conflicts,
 --    one diff3-style, empty sides, two a line apart, marker look-alikes).
 --      type `:e examples/conflict.py`, then `<Space>gx`
@@ -76,6 +82,9 @@ end, { desc = "bemtvi-git: changed files" })
 btv.keymap.set("n", "<leader>gd", function()
   btv.cmd("GitDiff")
 end, { desc = "bemtvi-git: this file's diff" })
+btv.keymap.set("n", "<leader>gs", function()
+  btv.cmd("GitDiffSplit")
+end, { desc = "bemtvi-git: edit beside the base" })
 btv.keymap.set("n", "<leader>gx", function()
   btv.cmd("GitConflict")
 end, { desc = "bemtvi-git: resolve this file's conflicts" })

@@ -211,4 +211,35 @@ btv.test.describe("examples/init.lua", function()
     end, { tries = 300, interval = 10, message = ":GitShow showed nothing" })
     show.close()
   end)
+
+  btv.test.it(
+    "4b: <Space>gs opens the base beside the buffer; it follows; again closes",
+    function(t)
+      local split = require("bemtvi-git.split")
+      t:cmd("silent! only!")
+      local dir = S.repo()
+      local path = S.write(dir, "README.md", "one\ntwo\n")
+      S.git(dir, "add", "README.md")
+      S.git(dir, "commit", "-q", "-m", "readme")
+      t:cmd("edit " .. path)
+      local buf = btv.buf.current()
+      t:feed("ggOhello<Esc>") -- step 1's added line
+      t:feed("<Space>gs")
+      t:wait_for(function()
+        local s = split.state()
+        return s and table.concat(s.base, "|") == "|one|two"
+      end, { tries = 300, interval = 10, message = "the base never opened, lined up" })
+      expect(btv.win.current()).to_be(split.state().left)
+      t:feed("ggOmore<Esc>")
+      t:wait_for(function()
+        local s = split.state()
+        return s and table.concat(s.base, "|") == "||one|two"
+      end, { tries = 300, interval = 10, message = "the base didn't follow" })
+      t:feed("<Space>gs")
+      t:wait_for(function()
+        return split.state() == nil and #btv.win.list() == 1
+      end, { tries = 300, interval = 10, message = "<Space>gs didn't close it" })
+      expect(btv.buf.lines(buf, 0, 2, false)).to_equal({ "more", "hello" })
+    end
+  )
 end)
