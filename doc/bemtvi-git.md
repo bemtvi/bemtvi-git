@@ -4,7 +4,8 @@ panvimdoc — run `scripts/gen-vimdoc.sh` after editing. -->
 Git integration for bemtvi. Its features compare against one diff base you choose.
 
 `:GitDiff` shows a file's diff against that base in its own tab, unified or side by side, and
-`:GitConflict` lays a conflicted file's two sides over the result to choose from.
+`:GitConflict` lays a conflicted file's two sides over the result to choose from. `:GitBlame`
+shows who last changed each line, and `:GitShow` a file as any revision has it.
 `:GitChanges` opens a picker of every changed file: staged, unstaged, deleted and renamed files first, then untracked files, newest
 first, so the file you just created is the first untracked row. In every buffer, added, changed
 and removed lines are marked in the gutter and with a line background, as you type.
@@ -21,9 +22,11 @@ branch under review can compare against `origin/main` while every other session 
 # Commands
 
 ```
-:GitChanges        Pick a file changed against the diff base.
-:GitDiff [file]    Show a file's diff against the diff base (default: this buffer's).
-:GitConflict       Resolve this buffer's merge conflicts, side by side.
+:GitChanges              Pick a file changed against the diff base.
+:GitDiff [file]          Show a file's diff against the diff base (default: this buffer's).
+:GitConflict             Resolve this buffer's merge conflicts, side by side.
+:GitBlame [file]         Blame a file (default: this buffer's): who last changed each line.
+:GitShow [rev[:path]]    Show a file as a revision has it, read-only.
 ```
 
 Each row leads with the two porcelain status letters (`git status --short` spells them the same
@@ -136,6 +139,46 @@ open, its conflicts are read from the buffer again.
 The diff3 style's base section (`|||||||`) is read and left out of the panes. A marker that is
 nested, unterminated or out of order is an error naming its line, rather than a guess.
 
+# Blame
+
+`:GitBlame` opens the file as `HEAD` has it in a new tab, coloured by its filetype, with each run of
+lines from one commit headed in the gutter by the commit's short hash, author and date:
+
+```
+3f2a91c0 Ana Autora  2026-01-02  fn main() {
+                                     let x = compute();
+a8e0d114 Bruno       2026-03-14      println!("{}", x);
+3f2a91c0 Ana Autora  2026-01-02  }
+```
+
+The commit under the cursor lights up every line it wrote, and its summary shows on the message
+line. Renames are followed: lines older than a `git mv` name the commit that wrote them.
+
+```
+<CR>        show what this line's commit changed in the file (a diff from its parent)
+gb          blame the file as it was just before this line's commit
+q           close the blame
+```
+
+Only committed lines are blamed: unsaved edits and uncommitted changes in the file are not part of
+it. `gb` on a line of the commit that created the file (or of the first commit) says there is
+nothing before it.
+
+# Show a file at a revision
+
+`:GitShow` opens a file as a revision has it, read-only, in a new tab with the file's filetype:
+
+```
+:GitShow                     this buffer's file at the diff base (git.base)
+:GitShow HEAD~3              this buffer's file at HEAD~3
+:GitShow v1.2:src/main.rs    src/main.rs (repo-relative, as git spells it) at v1.2
+:GitShow main:./util.rs      util.rs, relative to the working directory, at main
+:GitShow :src/main.rs        the staged version of src/main.rs
+```
+
+`q` closes it. Where you left each file at each revision is kept while the editor runs, so showing
+it again puts you back there.
+
 # Change marks
 
 Every file buffer in a repository shows how it differs from the diff base, line by line:
@@ -246,6 +289,10 @@ GitConflictOursActive     conflict view: an ours line of the conflict under the 
 GitConflictTheirsActive   conflict view: a theirs line of the conflict under the cursor
 GitConflictActive     conflict view: the other rows of the conflict under the cursor
 GitConflictMarker     conflict view: an open conflict's row in the result
+GitBlameHash          blame: a commit's short hash in the gutter
+GitBlameAuthor        blame: the author's name in the gutter
+GitBlameDate          blame: the date in the gutter
+GitBlameActive        blame: the lines of the commit under the cursor
 ```
 
 The diff view's gutter signs use `GitChangesAddSign` and `GitChangesDeleteSign`.
@@ -260,6 +307,7 @@ gc.pick(opts)     -- open the picker; opts are btv.picker.open overrides
 gc.list(dir)      -- promise of { root, files }: the rows the picker shows
 gc.diff(spec)     -- promise: open a diff (what :GitDiff runs)
 gc.conflict(buf)  -- promise: open the conflict view on a buffer (what :GitConflict runs)
+gc.blame(spec)    -- promise: blame { file, rev? } in a new tab (what :GitBlame runs)
 ```
 
 `diff(spec)` takes:

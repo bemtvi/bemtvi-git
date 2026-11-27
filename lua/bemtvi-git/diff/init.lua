@@ -602,13 +602,29 @@ local gather = btv.async(function(spec)
   local old_rev, merge_base, new_lines, hunks_promise
   if spec.new_rev then
     -- Two revisions: the file at `new_rev` against `rev` (default its first parent).
-    old_rev = spec.rev or (spec.new_rev .. "^")
+    old_rev = spec.rev
+    if old_rev == nil then
+      old_rev = spec.new_rev .. "^"
+    end
     merge_base = false
     local ok, text = pcall(btv.await, btv.git.show(file, spec.new_rev))
     if not ok then
       fail(type(text) == "table" and (text.message or text.code) or tostring(text))
     end
     new_lines = model.lines_of(text)
+    if old_rev == false then
+      -- No old side (a root commit's change): every line is added.
+      local hunks = #new_lines > 0
+          and { { old_start = 0, old_count = 0, new_start = 1, new_count = #new_lines } }
+        or {}
+      return {
+        lines = model.build({}, new_lines, hunks),
+        old_text = "",
+        new_text = table.concat(new_lines, "\n"),
+        old_rev = "nothing",
+        merge_base = false,
+      }
+    end
     hunks_promise = btv.git.diff_file(file, file, { rev = old_rev, text = text })
   else
     old_rev = spec.rev
@@ -696,7 +712,8 @@ end
 -- spec.rev         the old side's revision (default: the diff base, git.base)
 -- spec.merge_base  compare against the merge base of rev and HEAD
 -- spec.new_rev     diff the file at this revision instead of the working copy; the
---                  old side then defaults to its first parent (`new_rev^`)
+--                  old side then defaults to its first parent (`new_rev^`), and
+--                  `rev = false` makes it empty (a root commit's change)
 -- ```
 --
 -- A diff of a buffer follows its edits.

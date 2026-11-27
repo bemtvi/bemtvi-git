@@ -6,6 +6,8 @@
 --                     and a line background, following unsaved edits
 --   :GitDiff [file]   a file's diff against the diff base, unified or side by side
 --   :GitConflict      a conflicted buffer's sides over the result, to choose from
+--   :GitBlame [file]  who last changed each line, a commit's run headed in the gutter
+--   :GitShow [rev[:path]]  a file as a revision has it, read-only
 --
 -- The diff base is two options, so a workspace can override them like any other:
 --
@@ -28,6 +30,8 @@
 --                   characters), init.lua (the panes)
 --   conflict/       the conflict view: model.lua (markers, panes), init.lua (the panes)
 --   sync.lua        keeps panes that line up row for row scrolled together
+--   blame.lua       the blame view
+--   show.lua        a file at a revision
 --   highlights.lua  theme-derived colours
 
 local highlights = require("bemtvi-git.highlights")
@@ -153,6 +157,29 @@ function M.setup(opts)
   btv.command("GitConflict", function()
     M.conflict()
   end, { desc = "Resolve this buffer's merge conflicts side by side" })
+  btv.command("GitBlame", function(args)
+    local file = args.args ~= "" and args.args or btv.buf.name(btv.buf.current())
+    if file == nil or file == "" then
+      btv.notify("bemtvi-git: this buffer has no file to blame", btv.log.levels.WARN)
+      return
+    end
+    M.blame({ file = btv.utils.normalize(btv.fname.modify(file, ":p")) })
+  end, { nargs = "?", complete = "file", desc = "Blame a file: who last changed each line" })
+  btv.command("GitShow", function(args)
+    local show = require("bemtvi-git.show")
+    local current = btv.buf.name(btv.buf.current())
+    btv
+      .async(function()
+        local from = (current and current ~= "") and current or btv.cwd()
+        local root = btv.await(btv.git.discover(from)).root
+        local spec = show.parse(args.args, current, root, btv.o["git.base"])
+        btv.await(show.open(spec))
+      end)()
+      :catch(function(e)
+        local msg = type(e) == "table" and (e.message or e.code) or tostring(e)
+        btv.notify(msg, btv.log.levels.ERROR)
+      end)
+  end, { nargs = "?", desc = "Show a file as a revision has it: [rev[:path]]" })
 
   if not installed then
     installed = true
@@ -188,6 +215,15 @@ end
 -- current one), what `:GitConflict` runs. Failures are also said with `btv.notify`.
 function M.conflict(buf)
   return require("bemtvi-git.conflict").open(buf):catch(function(e)
+    btv.notify(tostring(e), btv.log.levels.ERROR)
+    error(e, 0)
+  end)
+end
+
+-- `blame(spec)` -> promise: blame `spec.file` at `spec.rev` (default `HEAD`) in a new
+-- tab, what `:GitBlame` runs. Failures are also said with `btv.notify`.
+function M.blame(spec)
+  return require("bemtvi-git.blame").open(spec):catch(function(e)
     btv.notify(tostring(e), btv.log.levels.ERROR)
     error(e, 0)
   end)

@@ -41,6 +41,12 @@ function M.defaults()
     GitConflictOursActive = { bg = btv.hl.blend(p.red, p.bg, 0.25) },
     GitConflictTheirsActive = { bg = btv.hl.blend(p.green, p.bg, 0.25) },
     GitConflictActive = { bg = btv.hl.blend(p.fg, p.bg, 0.05) },
+    -- Blame: the gutter heading of each run of a commit's lines, and the lines of the
+    -- commit under the cursor.
+    GitBlameHash = { fg = p.orange },
+    GitBlameAuthor = { fg = p.fg },
+    GitBlameDate = { fg = p.muted },
+    GitBlameActive = { bg = btv.hl.blend(p.fg, p.bg, 0.08) },
     GitConflictMarker = { fg = p.orange, bg = btv.hl.blend(p.orange, p.bg, 0.12), italic = true },
   }
 end

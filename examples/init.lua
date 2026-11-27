@@ -41,6 +41,13 @@
 --      type `cu`              see: the markers back
 --      type `q`               see: the view closes; `:w` and `git add` when you're done
 --
+-- 6. Blame and history.
+--      type `<Space>gl`       see: README.md as HEAD has it, each commit's lines headed by
+--                             its hash, author and date; the line's commit summary below
+--      type `<CR>`            see: what that line's commit changed in README.md
+--      type `q` twice         see: back where you were
+--      type `:GitShow HEAD~1` see: README.md as the previous commit had it
+--
 -- Undo your edits with `u` (or `:e!`) when done.
 
 btv.g.mapleader = " "
@@ -66,6 +73,9 @@ end, { desc = "bemtvi-git: this file's diff" })
 btv.keymap.set("n", "<leader>gx", function()
   btv.cmd("GitConflict")
 end, { desc = "bemtvi-git: resolve this file's conflicts" })
+btv.keymap.set("n", "<leader>gl", function()
+  btv.cmd("GitBlame")
+end, { desc = "bemtvi-git: blame this file" })
 btv.keymap.set("n", "<leader>gb", function()
   btv.wso["git.base"] = "HEAD~1"
   btv.notify("bemtvi-git: comparing against HEAD~1")
