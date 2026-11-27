@@ -5,6 +5,7 @@
 --   change marks      every buffer's added / changed / removed lines, as a gutter sign
 --                     and a line background, following unsaved edits
 --   :GitDiff [file]   a file's diff against the diff base, unified or side by side
+--   :GitConflict      a conflicted buffer's sides over the result, to choose from
 --
 -- The diff base is two options, so a workspace can override them like any other:
 --
@@ -25,6 +26,8 @@
 --   hunks.lua       the per-buffer change marks (btv.git.diff_file + a decor provider)
 --   diff/           the diff view: model.lua (lines and layouts), inline.lua (changed
 --                   characters), init.lua (the panes)
+--   conflict/       the conflict view: model.lua (markers, panes), init.lua (the panes)
+--   sync.lua        keeps panes that line up row for row scrolled together
 --   highlights.lua  theme-derived colours
 
 local highlights = require("bemtvi-git.highlights")
@@ -147,6 +150,9 @@ function M.setup(opts)
     end
     M.diff({ file = btv.utils.normalize(btv.fname.modify(file, ":p")) })
   end, { nargs = "?", complete = "file", desc = "Diff a file against the git diff base" })
+  btv.command("GitConflict", function()
+    M.conflict()
+  end, { desc = "Resolve this buffer's merge conflicts side by side" })
 
   if not installed then
     installed = true
@@ -173,6 +179,15 @@ end
 -- `bemtvi-git.diff`'s `open` for `spec`; failures are also said with `btv.notify`.
 function M.diff(spec)
   return diff.open(spec):catch(function(e)
+    btv.notify(tostring(e), btv.log.levels.ERROR)
+    error(e, 0)
+  end)
+end
+
+-- `conflict(buf)` -> promise: open the conflict view on buffer `buf` (default: the
+-- current one), what `:GitConflict` runs. Failures are also said with `btv.notify`.
+function M.conflict(buf)
+  return require("bemtvi-git.conflict").open(buf):catch(function(e)
     btv.notify(tostring(e), btv.log.levels.ERROR)
     error(e, 0)
   end)

@@ -7,6 +7,8 @@ you choose, per workspace if you like.
   newest first.
 - **`:GitDiff`** — a file's diff against the base in its own tab, unified or side by side, with
   collapsed context, the changed characters marked, and syntax colours for both versions.
+- **`:GitConflict`** — a conflicted file's two sides over the result; `co` / `ct` / `cb` write a
+  choice into the buffer, `cu` takes it back.
 - **Change marks** — every buffer's added, changed and removed lines in the gutter and as a line
   background, following unsaved edits.
 - **A per-workspace diff base** — `HEAD` by default; set `git.base` to `origin/main` (and

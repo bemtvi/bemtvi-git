@@ -34,6 +34,14 @@ function M.defaults()
     GitDiffFillerCurrent = { bg = btv.hl.blend(p.fg, p.bg, 0.04) },
     GitDiffAddText = { bg = btv.hl.blend(p.green, p.bg, 0.4) },
     GitDiffDeleteText = { bg = btv.hl.blend(p.red, p.bg, 0.4) },
+    -- The conflict view: each side's faint tint as a diff's, stronger on the conflict the
+    -- cursor is in, and the unresolved placeholder row.
+    GitConflictOurs = { bg = btv.hl.blend(p.red, p.bg, 0.1) },
+    GitConflictTheirs = { bg = btv.hl.blend(p.green, p.bg, 0.1) },
+    GitConflictOursActive = { bg = btv.hl.blend(p.red, p.bg, 0.25) },
+    GitConflictTheirsActive = { bg = btv.hl.blend(p.green, p.bg, 0.25) },
+    GitConflictActive = { bg = btv.hl.blend(p.fg, p.bg, 0.05) },
+    GitConflictMarker = { fg = p.orange, bg = btv.hl.blend(p.orange, p.bg, 0.12), italic = true },
   }
 end
 

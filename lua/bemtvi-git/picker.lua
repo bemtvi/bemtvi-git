@@ -65,8 +65,25 @@ local function confirm(item, mode, layer)
   btv.picker.edit(item, mode, layer)
 end
 
--- `<C-o>`: the file's diff against the diff base, instead of the file.
-local function alt(item)
+-- A conflicted file opens, then its conflict view.
+local function resolve(item, layer)
+  btv.picker.edit(item, "current", layer)
+  btv
+    .wait_for(function()
+      local name = btv.buf.name(btv.buf.current())
+      return name and btv.utils.normalize(name) == btv.utils.normalize(item.path)
+    end, { tries = 400, interval = 5, message = PREFIX .. "the file never opened: " .. item.rel })
+    :next(function()
+      return require("bemtvi-git.conflict").open(btv.buf.current())
+    end)
+    :catch(function(e)
+      btv.notify(tostring(e), btv.log.levels.ERROR)
+    end)
+end
+
+-- `<C-o>`: the file's diff against the diff base, instead of the file; for a conflicted
+-- file, its conflict view.
+local function alt(item, layer)
   if not item.path then
     btv.notify(PREFIX .. item.rel .. " is deleted; there is no file to diff", btv.log.levels.WARN)
     return
@@ -76,6 +93,10 @@ local function alt(item)
       PREFIX .. item.rel .. " is a repository of its own; it has no diff here",
       btv.log.levels.WARN
     )
+    return
+  end
+  if item.kind == "conflict" then
+    resolve(item, layer)
     return
   end
   require("bemtvi-git.diff").open({ file = item.path }):catch(function(e)
@@ -92,7 +113,7 @@ function M.register()
     items = items,
     confirm = confirm,
     alt = alt,
-    alt_desc = "Open the file's diff",
+    alt_desc = "Open the file's diff (a conflicted file's conflict view)",
   })
 end
 

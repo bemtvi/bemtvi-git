@@ -97,4 +97,44 @@ btv.test.describe("examples/init.lua", function()
       return diff.state() == nil and btv.buf.name(btv.buf.current()) == path
     end, { tries = 300, interval = 10, message = "q didn't close the diff" })
   end)
+
+  btv.test.it(
+    "5: <Space>gx opens the conflict view; co, cu and q do what the notes say",
+    function(t)
+      local conflict = require("bemtvi-git.conflict")
+      local dir = S.repo()
+      local path = S.write(dir, "c.txt", "one\ntwo\n")
+      S.git(dir, "add", "c.txt")
+      S.git(dir, "commit", "-q", "-m", "c")
+      S.git(dir, "checkout", "-q", "-b", "other")
+      S.write(dir, "c.txt", "one\nTHEIRS\n")
+      S.git(dir, "commit", "-q", "-am", "theirs")
+      S.git(dir, "checkout", "-q", "main")
+      S.write(dir, "c.txt", "one\nOURS\n")
+      S.git(dir, "commit", "-q", "-am", "ours")
+      S.try_git(dir, "merge", "-q", "other")
+      t:cmd("edit " .. path)
+      local buf = btv.buf.current()
+      t:wait_for(function()
+        return btv.buf.lines(buf, 0, -1, false)[2] == "<<<<<<< HEAD"
+      end, { tries = 300, interval = 10, message = "the merge didn't conflict" })
+      t:feed("<Space>gx")
+      t:wait_for(function()
+        local s = conflict.state()
+        return s and s.shown
+      end, { tries = 300, interval = 10, message = "the conflict view never opened" })
+      t:feed("co")
+      t:wait_for(function()
+        return btv.buf.lines(buf, 0, -1, false)[2] == "OURS"
+      end, { tries = 300, interval = 10, message = "co wrote nothing" })
+      t:feed("cu")
+      t:wait_for(function()
+        return btv.buf.lines(buf, 0, -1, false)[2] == "<<<<<<< HEAD"
+      end, { tries = 300, interval = 10, message = "cu didn't put the markers back" })
+      t:feed("q")
+      t:wait_for(function()
+        return conflict.state() == nil
+      end, { tries = 300, interval = 10, message = "q didn't close the view" })
+    end
+  )
 end)

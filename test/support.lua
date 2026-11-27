@@ -22,6 +22,13 @@ function S.git(dir, ...)
   return r.stdout
 end
 
+-- Run `git ...` in `dir` and return its result (`{ code, stdout, stderr }`) without
+-- failing: for a command expected to stop with a non-zero exit, such as a merge that
+-- conflicts.
+function S.try_git(dir, ...)
+  return btv.await(btv.run({ cmd = "git", args = { ... }, cwd = dir, env = ENV }))
+end
+
 -- Write `text` to `dir/rel`, creating parent directories.
 function S.write(dir, rel, text)
   local path = btv.utils.joinpath(dir, rel)

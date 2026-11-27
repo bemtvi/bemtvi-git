@@ -13,6 +13,7 @@
 
 local model = require("bemtvi-git.diff.model")
 local status = require("bemtvi-git.status")
+local sync = require("bemtvi-git.sync")
 
 local M = {}
 
@@ -70,9 +71,6 @@ local state = {
   generation = 0,
   -- The first row of the change marked as current, false for none.
   current = false,
-  sync = {},
-  syncing = false,
-  echoes = {},
   -- Subscriptions that follow the diffed buffer, and the debounced refresh they call.
   follow = {},
   refresh = nil,
@@ -235,84 +233,19 @@ local function pane_of(win)
   return nil
 end
 
--- Keeps the panes' views and cursors together, by the row: panes line up row for row.
+-- Keeps the side-by-side panes' views and cursors together, by the row.
+local pane_sync = sync.new(function()
+  return state.views
+end, function(msg)
+  btv.notify(PREFIX .. msg, btv.log.levels.ERROR)
+end)
+
 local function stop_sync()
-  for _, id in ipairs(state.sync) do
-    btv.autocmd.del(id)
-  end
-  state.sync = {}
+  pane_sync:stop()
 end
 
 local function start_sync()
-  stop_sync()
-  state.echoes = {}
-  local function others(win)
-    local out = {}
-    for _, view in ipairs(state.views) do
-      local other = view:winid()
-      if other and other ~= win then
-        out[#out + 1] = other
-      end
-    end
-    return out
-  end
-  -- A move set here fires these again: comparing first ends it there.
-  local function guarded(body)
-    state.syncing = true
-    local ok, err = pcall(body)
-    state.syncing = false
-    if not ok then
-      btv.notify(PREFIX .. tostring(err), btv.log.levels.ERROR)
-    end
-  end
-  state.sync[1] = btv.autocmd.create("WinScrolled", {
-    callback = function(args)
-      local win = tonumber(args.match)
-      if state.syncing or not win or not ours(win) then
-        return
-      end
-      guarded(function()
-        local from = btv.win.call(win, btv.win.saveview)
-        -- A pane set here says so a tick later, with what it was set to. Another notch
-        -- may have come since, and passing that on would undo it.
-        local echo = state.echoes[win]
-        if echo then
-          state.echoes[win] = nil
-          if echo.topline == from.topline and echo.leftcol == from.leftcol then
-            return
-          end
-        end
-        for _, other in ipairs(others(win)) do
-          local at = btv.win.call(other, btv.win.saveview)
-          if at.topline ~= from.topline or at.leftcol ~= from.leftcol then
-            state.echoes[other] = { topline = from.topline, leftcol = from.leftcol }
-            btv.win.set_topline(other, from.topline)
-            btv.win.set_leftcol(other, from.leftcol)
-          end
-        end
-      end)
-    end,
-  })
-  -- A modeless session rests in Insert, which has an event of its own.
-  state.sync[2] = btv.autocmd.create({ "CursorMoved", "CursorMovedI" }, {
-    callback = function()
-      local win = btv.win.current()
-      if state.syncing or not ours(win) then
-        return
-      end
-      guarded(function()
-        -- With its column too: a pane's cursor out of its view scrolls the view back to
-        -- it, and a sideways scroll moves the cursor.
-        local at = btv.win.call(win, btv.win.saveview)
-        for _, other in ipairs(others(win)) do
-          local there = btv.win.call(other, btv.win.saveview)
-          if there.lnum ~= at.lnum or there.col ~= at.col then
-            btv.win.set_cursor(other, at.lnum, at.col)
-          end
-        end
-      end)
-    end,
-  })
+  pane_sync:start()
 end
 
 -- Which change the cursor is at or past, 0 before the first.

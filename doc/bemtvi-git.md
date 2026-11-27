@@ -3,7 +3,8 @@ panvimdoc — run `scripts/gen-vimdoc.sh` after editing. -->
 
 Git integration for bemtvi. Its features compare against one diff base you choose.
 
-`:GitDiff` shows a file's diff against that base in its own tab, unified or side by side.
+`:GitDiff` shows a file's diff against that base in its own tab, unified or side by side, and
+`:GitConflict` lays a conflicted file's two sides over the result to choose from.
 `:GitChanges` opens a picker of every changed file: staged, unstaged, deleted and renamed files first, then untracked files, newest
 first, so the file you just created is the first untracked row. In every buffer, added, changed
 and removed lines are marked in the gutter and with a line background, as you type.
@@ -22,6 +23,7 @@ branch under review can compare against `origin/main` while every other session 
 ```
 :GitChanges        Pick a file changed against the diff base.
 :GitDiff [file]    Show a file's diff against the diff base (default: this buffer's).
+:GitConflict       Resolve this buffer's merge conflicts, side by side.
 ```
 
 Each row leads with the two porcelain status letters (`git status --short` spells them the same
@@ -45,7 +47,7 @@ even while you filter. The one exception is an untracked repository inside this 
 does not walk into: it is one row spelled with a trailing slash (`?? vendor/lib/`), and `<CR>`
 opens its directory listing. The preview pane shows the highlighted file; `<CR>` opens it in the main
 editor area (`<C-t>` / `<C-x>` / `<C-v>` in a tab or split, as in every picker), and `<C-o>` opens
-its diff instead. The picker lists
+its diff instead (for a conflicted file, its conflict view). The picker lists
 the repository that contains the editor's working directory (`:pwd`).
 
 # Diff view
@@ -92,6 +94,47 @@ language's tree-sitter grammar when one is installed (up to 1 MB per version).
 diff opens; the keys change only the diff on screen. A diff that compares against the diff base
 opens again against the new base when `git.base` or `git.merge_base` changes. `:GitDiff` with no
 argument in a diff pane diffs the same file again.
+
+# Conflict view
+
+In a buffer with git's conflict markers (a file a merge, rebase or cherry-pick stopped on),
+`:GitConflict` opens a new tab: ours on the left, theirs on the right, and the result below, all
+three lined up row for row and scrolling together.
+
+```
+ ours: HEAD                      │ theirs: feature
+ 1  fn main() {                  │ 1  fn main() {
+ 2  -   run(fast);               │ 2  +   run(safe);
+ 3  }                            │ 3  }
+──────────────────────────────────────────────────────────
+ result
+ 1  fn main() {
+    conflict 1: co ours, ct theirs, cb both
+ 7  }
+```
+
+An open conflict is one row in the result saying so. Choosing a side writes it into the buffer in
+place of the conflict's marker block, as typing it would, and the result shows it:
+
+```
+co          take ours
+ct          take theirs
+cb          take both, ours first
+cB          take both, theirs first
+cu          undo the choice: the marker block is back in the buffer
+]c  [c      next / previous conflict still open
+<CR>        close the view and go to this line in the file
+q           close the view (every pane, and its tab)
+```
+
+A resolved conflict can only be undone, and an open one only chosen; the right-click menu has the
+same choices, greyed out where they don't apply. The conflict under the cursor stands out across
+the panes. When the last one is resolved, the message line says so. Nothing is saved or staged:
+write the file and `git add` it yourself. If you edit the buffer some other way while the view is
+open, its conflicts are read from the buffer again.
+
+The diff3 style's base section (`|||||||`) is read and left out of the panes. A marker that is
+nested, unterminated or out of order is an error naming its line, rather than a guess.
 
 # Change marks
 
@@ -197,6 +240,12 @@ GitDiffDeleteCurrent  diff view: a removed line of the change under the cursor
 GitDiffFillerCurrent  diff view: a filler row of the change under the cursor
 GitDiffAddText        diff view: the added characters within a changed line
 GitDiffDeleteText     diff view: the removed characters within a changed line
+GitConflictOurs       conflict view: an ours line
+GitConflictTheirs     conflict view: a theirs line
+GitConflictOursActive     conflict view: an ours line of the conflict under the cursor
+GitConflictTheirsActive   conflict view: a theirs line of the conflict under the cursor
+GitConflictActive     conflict view: the other rows of the conflict under the cursor
+GitConflictMarker     conflict view: an open conflict's row in the result
 ```
 
 The diff view's gutter signs use `GitChangesAddSign` and `GitChangesDeleteSign`.
@@ -210,6 +259,7 @@ local gc = require("bemtvi-git")
 gc.pick(opts)     -- open the picker; opts are btv.picker.open overrides
 gc.list(dir)      -- promise of { root, files }: the rows the picker shows
 gc.diff(spec)     -- promise: open a diff (what :GitDiff runs)
+gc.conflict(buf)  -- promise: open the conflict view on a buffer (what :GitConflict runs)
 ```
 
 `diff(spec)` takes:
