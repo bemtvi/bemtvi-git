@@ -193,7 +193,7 @@ btv.test.describe(":GitConflict", function()
     end)
   end)
 
-  btv.test.it("lets a side's tint show through code that has its own background", function(t)
+  btv.test.it("tints a side's lines above their syntax colours", function(t)
     btv.hl.define(0, "@markup.raw", { fg = "#a0a0a0", bg = "#303030" })
     local dir = btv.test.tempdir()
     local path = S.write(
@@ -204,20 +204,24 @@ btv.test.describe(":GitConflict", function()
     t:cmd("edit " .. path)
     t:cmd("GitConflict")
     t:wait_for(shown)
-    local function group_at(row, col)
-      for _, span in ipairs(t:highlights(row)) do
-        if span[1] <= col and col < span[2] then
-          return span[3]
+    local buf = conflict._views()[1]:bufnr()
+    local tint, syntax = 0, 0
+    t:wait_for(function()
+      tint, syntax = 0, 0
+      for _, m in ipairs(btv.buf.extmarks(buf, -1, 0, -1, { details = true })) do
+        local d = m[4]
+        if m[2] ~= 1 then -- only row 2, the ours side's line
+          d = {}
+        end
+        if d.line_hl_group then
+          tint = math.max(tint, d.priority)
+        elseif d.hl_group and d.hl_group:sub(1, 1) == "@" then
+          syntax = math.max(syntax, d.priority)
         end
       end
-    end
-    -- The ours pane has focus: row 1 is common, row 2 the ours side.
-    btv.win.set_current(conflict._views()[1]:winid())
-    t:wait_for(function()
-      return group_at(1, 6) ~= nil and group_at(2, 6) ~= nil
+      return syntax > 0
     end)
-    expect(group_at(1, 6)).to_equal("@markup.raw")
-    expect(group_at(2, 6)).to_equal("GitFgOnly__markup_raw")
+    expect(tint > syntax).to_be(true)
   end)
 
   btv.test.it("says so on a buffer with no conflict markers", function(t)

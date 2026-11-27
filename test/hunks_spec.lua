@@ -10,7 +10,7 @@ require("bemtvi-git").setup({})
 local expect = btv.test.expect
 
 -- "<sign><bg>" per screen row for the first `n` rows: the sign glyph (or "."), then "#"
--- when the row is tinted full width (or "."). E.g. { "..", "▎#", "‾." }.
+-- when the row is tinted full width (or "."). E.g. { "..", "~#", "-." }.
 local function marks(t, n)
   local out = {}
   for row = 1, n do
@@ -58,31 +58,31 @@ btv.test.describe("change marks", function()
     expect_marks(t, { "..", "..", "..", "..", ".." }, "a clean file has no marks")
 
     t:feed("jcwB<Esc>") -- change line 2
-    expect_marks(t, { "..", "▎#", "..", "..", ".." }, "a changed line")
+    expect_marks(t, { "..", "~#", "..", "..", ".." }, "a changed line")
 
     t:feed("Goadded<Esc>") -- add a sixth line
-    expect_marks(t, { "..", "▎#", "..", "..", "..", "▎#" }, "an added line")
+    expect_marks(t, { "..", "~#", "..", "..", "..", "+#" }, "an added line")
 
     t:feed("4Gdd") -- remove line 4: the line now below the gap carries the removal
-    expect_marks(t, { "..", "▎#", "..", "‾.", "▎#" }, "a removal")
+    expect_marks(t, { "..", "~#", "..", "-.", "+#" }, "a removal")
   end)
 
   btv.test.it("mark a removal at the top on the new first line", function(t)
     open_repo_file(t)
     t:feed("ggdd")
-    expect_marks(t, { "‾.", "..", "..", ".." }, "a removal at the top")
+    expect_marks(t, { "-.", "..", "..", ".." }, "a removal at the top")
   end)
 
   btv.test.it("mark a removal at the end of the buffer on the line above it", function(t)
     open_repo_file(t)
     t:feed("Gdd")
-    expect_marks(t, { "..", "..", "..", "_." }, "a removal at the end")
+    expect_marks(t, { "..", "..", "..", "-." }, "a removal at the end")
   end)
 
   btv.test.it("tell added from changed lines by their colour", function(t)
     open_repo_file(t)
     t:feed("jcwB<Esc>Goadded<Esc>")
-    expect_marks(t, { "..", "▎#", "..", "..", "..", "▎#" }, "both marks")
+    expect_marks(t, { "..", "~#", "..", "..", "..", "+#" }, "both marks")
     local buf = t:buf()
     local by_row = {}
     for _, m in ipairs(hunks.marks(hunks.get(buf), 0, 10, { line_count = 6 })) do
@@ -100,7 +100,7 @@ btv.test.describe("change marks", function()
     expect_marks(t, { "..", "..", "..", "..", ".." }, "clean against HEAD")
 
     btv.o["git.base"] = "HEAD~1"
-    expect_marks(t, { "..", "▎#", "..", "..", ".." }, "the committed change, against HEAD~1")
+    expect_marks(t, { "..", "~#", "..", "..", ".." }, "the committed change, against HEAD~1")
     btv.wso["git.base"] = "HEAD"
     expect_marks(t, { "..", "..", "..", "..", ".." }, "a workspace override wins")
     btv.wso["git.base"] = nil
@@ -109,7 +109,7 @@ btv.test.describe("change marks", function()
   btv.test.it("catch up with a commit made elsewhere when the focus comes back", function(t)
     local dir = open_repo_file(t)
     t:feed("jcwB<Esc>:w<CR>")
-    expect_marks(t, { "..", "▎#", "..", "..", ".." }, "the saved change")
+    expect_marks(t, { "..", "~#", "..", "..", ".." }, "the saved change")
     S.git(dir, "commit", "-q", "-am", "commit it outside")
     btv.autocmd.exec("FocusGained", {})
     expect_marks(t, { "..", "..", "..", "..", ".." }, "committed: nothing changed against HEAD")
@@ -118,9 +118,9 @@ btv.test.describe("change marks", function()
   btv.test.it("drop the signs or the backgrounds on request", function(t)
     open_repo_file(t)
     t:feed("jcwB<Esc>")
-    expect_marks(t, { "..", "▎#" }, "both")
+    expect_marks(t, { "..", "~#" }, "both")
     btv.o["git.change_lines"] = false
-    expect_marks(t, { "..", "▎." }, "signs only")
+    expect_marks(t, { "..", "~." }, "signs only")
     btv.o["git.change_lines"] = true
     btv.o["git.change_signs"] = false
     expect_marks(t, { "..", ".#" }, "backgrounds only")
@@ -159,7 +159,7 @@ btv.test.describe("change marks", function()
   btv.test.it("catch a hidden buffer up when it is shown again", function(t)
     local dir, path = open_repo_file(t)
     t:feed("jcwB<Esc>:w<CR>")
-    expect_marks(t, { "..", "▎#", "..", "..", ".." }, "the saved change")
+    expect_marks(t, { "..", "~#", "..", "..", ".." }, "the saved change")
     local other = S.write(dir, "other.txt", "o\n")
     t:cmd("edit " .. other)
     S.git(dir, "commit", "-q", "-am", "commit it outside")
@@ -275,7 +275,7 @@ btv.test.describe("change marks", function()
     t:cmd("edit ++enc=latin1 " .. path)
     expect(btv.bo[0].fileencoding).to_be("latin1")
     t:feed("ggA!<Esc>")
-    expect_marks(t, { "▎#", ".." }, "the edited line only")
+    expect_marks(t, { "~#", ".." }, "the edited line only")
   end)
 
   btv.test.it("diff a buffer without reading its lines into Lua", function(t)
@@ -288,7 +288,7 @@ btv.test.describe("change marks", function()
     end
     local ok, err = pcall(function()
       t:feed("jcwB<Esc>")
-      expect_marks(t, { "..", "▎#", "..", "..", ".." }, "a changed line")
+      expect_marks(t, { "..", "~#", "..", "..", ".." }, "a changed line")
     end)
     btv.buf.lines = real
     assert(ok, err)
@@ -301,7 +301,7 @@ btv.test.describe("change marks", function()
     open_repo_file(t)
     expect_marks(t, { "..", "..", "..", "..", ".." }, "a clean file")
     t:cmd("setlocal bomb")
-    expect_marks(t, { "▎#", "..", "..", "..", ".." }, "the BOM changes the first line")
+    expect_marks(t, { "~#", "..", "..", "..", ".." }, "the BOM changes the first line")
     t:cmd("setlocal nobomb")
     expect_marks(t, { "..", "..", "..", "..", ".." }, "and clean again without it")
   end)
@@ -348,7 +348,7 @@ btv.test.describe("change marks", function()
     t:cmd("cd " .. dir)
     t:cmd("edit f.txt")
     t:feed("jcwB<Esc>")
-    expect_marks(t, { "..", "▎#", "..", "..", ".." }, "a changed line in f.txt")
+    expect_marks(t, { "..", "~#", "..", "..", ".." }, "a changed line in f.txt")
   end)
 
   btv.test.it("mark nothing in a file outside a repository", function(t)
@@ -463,7 +463,7 @@ btv.test.describe("change marks", function()
     local dir = S.repo()
     local path = S.write(dir, "new.txt", "one\ntwo\n")
     t:cmd("edit " .. path)
-    expect_marks(t, { "▎#", "▎#" }, "every line is new")
+    expect_marks(t, { "+#", "+#" }, "every line is new")
   end)
 end)
 
@@ -534,10 +534,10 @@ btv.test.describe("hunks.marks", function()
       end
       return out
     end
-    expect(rows(0, 6)).to_equal({ "0‾", "2▎", "6_" })
-    expect(rows(0, 0)).to_equal({ "0‾" })
-    expect(rows(1, 5)).to_equal({ "2▎" })
-    expect(rows(6, 6)).to_equal({ "6_" })
+    expect(rows(0, 6)).to_equal({ "0-", "2~", "6-" })
+    expect(rows(0, 0)).to_equal({ "0-" })
+    expect(rows(1, 5)).to_equal({ "2~" })
+    expect(rows(6, 6)).to_equal({ "6-" })
     expect(rows(3, 5)).to_equal({})
   end)
 end)

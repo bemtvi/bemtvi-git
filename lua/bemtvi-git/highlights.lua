@@ -9,6 +9,14 @@ local M = {}
 -- defaults() -> `name -> spec` for the active theme.
 function M.defaults()
   local p = btv.hl.palette()
+  -- One tint for a changed line, wherever it shows (a buffer's change marks, the diff
+  -- view, a conflict's sides), and a stronger one for the change the cursor is in.
+  local function tint(colour)
+    return { bg = btv.hl.blend(colour, p.bg, 0.15) }
+  end
+  local function strong(colour)
+    return { bg = btv.hl.blend(colour, p.bg, 0.3) }
+  end
   return {
     -- Picker rows, one per kind of change.
     GitChangesAdded = { fg = p.green },
@@ -22,24 +30,24 @@ function M.defaults()
     GitChangesAddSign = { fg = p.green },
     GitChangesChangeSign = { fg = p.blue },
     GitChangesDeleteSign = { fg = p.red },
-    GitChangesAddLine = { bg = btv.hl.blend(p.green, p.bg, 0.15) },
-    GitChangesChangeLine = { bg = btv.hl.blend(p.blue, p.bg, 0.15) },
+    GitChangesAddLine = tint(p.green),
+    GitChangesChangeLine = tint(p.blue),
     -- The diff view: every change a faint tint, the one the cursor is in a stronger one
     -- (with a very subtle grey on its filler rows), and its changed characters stronger
     -- still.
-    GitDiffAdd = { bg = btv.hl.blend(p.green, p.bg, 0.1) },
-    GitDiffDelete = { bg = btv.hl.blend(p.red, p.bg, 0.1) },
-    GitDiffAddCurrent = { bg = btv.hl.blend(p.green, p.bg, 0.22) },
-    GitDiffDeleteCurrent = { bg = btv.hl.blend(p.red, p.bg, 0.22) },
+    GitDiffAdd = tint(p.green),
+    GitDiffDelete = tint(p.red),
+    GitDiffAddCurrent = strong(p.green),
+    GitDiffDeleteCurrent = strong(p.red),
     GitDiffFillerCurrent = { bg = btv.hl.blend(p.fg, p.bg, 0.04) },
     GitDiffAddText = { bg = btv.hl.blend(p.green, p.bg, 0.4) },
     GitDiffDeleteText = { bg = btv.hl.blend(p.red, p.bg, 0.4) },
     -- The conflict view: each side's faint tint as a diff's, stronger on the conflict the
     -- cursor is in, and the unresolved placeholder row.
-    GitConflictOurs = { bg = btv.hl.blend(p.red, p.bg, 0.1) },
-    GitConflictTheirs = { bg = btv.hl.blend(p.green, p.bg, 0.1) },
-    GitConflictOursActive = { bg = btv.hl.blend(p.red, p.bg, 0.25) },
-    GitConflictTheirsActive = { bg = btv.hl.blend(p.green, p.bg, 0.25) },
+    GitConflictOurs = tint(p.red),
+    GitConflictTheirs = tint(p.green),
+    GitConflictOursActive = strong(p.red),
+    GitConflictTheirsActive = strong(p.green),
     GitConflictActive = { bg = btv.hl.blend(p.fg, p.bg, 0.05) },
     -- Blame: the gutter heading of each run of a commit's lines, and the lines of the
     -- commit under the cursor.

@@ -114,10 +114,11 @@ Keys in a diff pane:
 
 The right-click menu has the layout toggles and `<CR>` too. Each version is
 coloured by its language's tree-sitter grammar when one is installed (up to 1
-MB per version). On a changed line the diff tint wins over a syntax group's
-own background, such as markdown's inline code, as in vim's diff mode;
-unchanged lines keep it. The conflict view does the same on each side's
-lines.
+MB per version). The signs and tints are the change marks' own (`+` green,
+`-` red), and on a changed line the tint wins over a syntax group's own
+background, such as markdown's inline code, as in vim's diff mode;
+unchanged lines keep it. The change marks in a buffer and the conflict view's
+sides do the same.
 
 `git.diff_layout` (`"unified"` or `"side_by_side"`) and `git.diff_context`
 (default `3`) set how a diff opens; the keys change only the diff on screen. A
@@ -227,10 +228,10 @@ Every file buffer in a repository shows how it differs from the diff base, line
 by line:
 
 >
-    ▎  an added line      green sign, green line background
-    ▎  a changed line     blue sign, blue line background
-    ‾  removed lines      red sign on the line below the removal (a removal at the
-                          end of the file marks the line above it with _)
+    +  an added line      green sign, green line background
+    ~  a changed line     blue sign, blue line background
+    -  removed lines      red sign on the line below the removal (a removal at the
+                          end of the file marks the line above it)
 <
 
 The marks follow the buffer as you type: what is compared is the buffer as a

@@ -35,15 +35,15 @@ btv.test.describe("examples/init.lua", function()
     t:cmd("edit " .. path)
     t:feed("ggOhello<Esc>")
     t:wait_for(function()
-      return sign(t, 1) == "▎" and t:decor(1).line_bg
+      return sign(t, 1) == "+" and t:decor(1).line_bg
     end, { tries = 300, interval = 10, message = "no added mark" })
     t:feed("jx")
     t:wait_for(function()
-      return sign(t, 2) == "▎"
+      return sign(t, 2) == "~"
     end, { tries = 300, interval = 10, message = "no changed mark" })
     t:feed("jjdd")
     t:wait_for(function()
-      return sign(t, 4) == "‾"
+      return sign(t, 4) == "-"
     end, { tries = 300, interval = 10, message = "no removed mark" })
   end)
 

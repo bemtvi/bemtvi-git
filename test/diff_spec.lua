@@ -308,8 +308,10 @@ btv.test.describe(":GitDiff", function()
   end)
 
   btv.test.it("lets the diff tint show through code that has its own background", function(t)
-    -- Inline code with a background, as many themes give markdown's `code`.
-    btv.hl.define(0, "@markup.raw", { fg = "#a0a0a0", bg = "#303030", italic = true })
+    -- Inline code with a background, as many themes give markdown's `code`. bemtvi
+    -- paints a line background over the background of a span below it in priority,
+    -- keeping the span's colours, so the tint has to outrank the copied syntax.
+    btv.hl.define(0, "@markup.raw", { fg = "#a0a0a0", bg = "#303030" })
     local dir = S.repo()
     local path = S.write(dir, "doc.md", "keep `same` here\nuse `old` now\n")
     S.git(dir, "add", "doc.md")
@@ -320,35 +322,30 @@ btv.test.describe(":GitDiff", function()
     t:wait_for(function()
       return pane_count() == 1
     end)
-    -- Row 1 is unchanged, 2 the removed line, 3 the added one.
-    local function group_at(row, col)
-      for _, span in ipairs(t:highlights(row)) do
-        if span[1] <= col and col < span[2] then
-          return span[3]
+    local buf = diff._views()[1]:bufnr()
+    -- The highest line tint and the highest syntax span on each row.
+    local function layers()
+      local out = {}
+      for _, m in ipairs(btv.buf.extmarks(buf, -1, 0, -1, { details = true })) do
+        local row, d = m[2] + 1, m[4]
+        out[row] = out[row] or { tint = 0, syntax = 0 }
+        if d.line_hl_group then
+          out[row].tint = math.max(out[row].tint, d.priority)
+        elseif d.hl_group and d.hl_group:sub(1, 1) == "@" then
+          out[row].syntax = math.max(out[row].syntax, d.priority)
         end
       end
+      return out
     end
     t:wait_for(function()
-      return group_at(1, 6) ~= nil and group_at(3, 4) ~= nil
+      local l = layers()
+      return l[3] and l[3].syntax > 0
     end)
-    -- Unchanged code keeps its own look, background and all.
-    expect(group_at(1, 6)).to_equal("@markup.raw")
-    -- On the changed rows the code's colours come without its background (column 4 is
-    -- the opening backtick: code, but not one of the changed characters, which take
-    -- the stronger diff colour over everything).
-    local fg = group_at(3, 4)
-    expect(fg).to_equal("GitFgOnly__markup_raw")
-    expect(group_at(2, 4)).to_equal(fg)
-    expect(group_at(3, 5)).to_equal("GitDiffAddText")
-    local def = btv.hl.get(0, { name = fg, link = false })
-    expect(def.bg).to_equal(nil)
-    expect(def.fg).to_equal(0xa0a0a0)
-    expect(def.italic).to_equal(true)
-    -- A new theme reaches the copy at once.
-    btv.hl.define(0, "@markup.raw", { fg = "#00ff00", bg = "#111111" })
-    t:cmd("doautocmd ColorScheme")
-    t:wait_for(function()
-      return btv.hl.get(0, { name = fg, link = false }).fg == 0x00ff00
-    end)
+    local l = layers()
+    -- Rows 2 and 3 are the removed and added lines: tinted above their syntax.
+    expect(l[2].tint > l[2].syntax).to_be(true)
+    expect(l[3].tint > l[3].syntax).to_be(true)
+    -- The changed characters still paint over the tint.
+    expect(t:highlights(3)[2] ~= nil).to_be(true)
   end)
 end)

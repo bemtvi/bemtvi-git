@@ -14,7 +14,6 @@
 local model = require("bemtvi-git.diff.model")
 local status = require("bemtvi-git.status")
 local sync = require("bemtvi-git.sync")
-local fg_only = require("bemtvi-git.fg_only")
 
 local M = {}
 
@@ -52,6 +51,11 @@ local KINDS = {
 }
 
 local LAYOUTS = { unified = true, side_by_side = true }
+
+-- The layers' priorities. A line tint above the syntax colours wins their own
+-- backgrounds (markdown's inline code) and keeps their colours; the change the cursor
+-- is in tints over the rest; the changed characters paint over everything.
+local PRIORITY = { syntax = 150, tint = 160, current = 170, changed_text = 200 }
 
 local state = {
   -- How it shows: { context, all, side_by_side, wrap }.
@@ -149,7 +153,8 @@ local function pane_marks(pane, pane_index, side_by_side, width)
         gutter_text = { { numbers(row, pane_index, side_by_side, width), "LineNr" } },
       }
       if kind.line then
-        out[#out + 1] = { line = line, col = 0, line_hl_group = kind.line, priority = 100 }
+        out[#out + 1] =
+          { line = line, col = 0, line_hl_group = kind.line, priority = PRIORITY.tint }
         out[#out + 1] = {
           line = line,
           col = 0,
@@ -164,7 +169,7 @@ local function pane_marks(pane, pane_index, side_by_side, width)
             end_row = line,
             end_col = span[2],
             hl_group = kind.text,
-            priority = 200,
+            priority = PRIORITY.changed_text,
           }
         end
       end
@@ -174,14 +179,13 @@ local function pane_marks(pane, pane_index, side_by_side, width)
 end
 
 -- The version's colours on the rows showing it. A deleted line takes the old version's,
--- the rest the new one's; an unchanged line reads the same in both. On a changed row
--- the colours leave out a group's own background, so the diff tint under them shows
--- (markdown's inline code would cover it otherwise).
+-- the rest the new one's; an unchanged line reads the same in both. They paint below
+-- the line tint's priority, so a group's own background (markdown's inline code) gives
+-- way to the tint on a changed row and the colours stay (bemtvi's line-background rule).
 local function syntax_marks(pane)
   if not state.syntax then
     return {}
   end
-  fg_only.begin()
   local out = {}
   for i, row in ipairs(pane) do
     local spans
@@ -190,16 +194,14 @@ local function syntax_marks(pane)
     elseif row.kind then
       spans = state.syntax.new[row.new]
     end
-    local tinted = KINDS[row.kind] and KINDS[row.kind].line ~= nil
     for _, span in ipairs(spans or {}) do
-      local group = "@" .. span[3]
       out[#out + 1] = {
         line = i - 1,
         col = span[1],
         end_row = i - 1,
         end_col = span[2],
-        hl_group = tinted and fg_only.group(group) or group,
-        priority = 150,
+        hl_group = "@" .. span[3],
+        priority = PRIORITY.syntax,
       }
     end
   end
@@ -276,7 +278,8 @@ local function paint_current(first, last)
       local group = cell
         and (cell.filler and "GitDiffFillerCurrent" or (KINDS[cell.kind] or {}).current)
       if group then
-        marks[#marks + 1] = { line = row - 1, col = 0, line_hl_group = group, priority = 120 }
+        marks[#marks + 1] =
+          { line = row - 1, col = 0, line_hl_group = group, priority = PRIORITY.current }
       end
     end
     if view:bufnr() then

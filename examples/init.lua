@@ -8,10 +8,10 @@
 -- TRY IT:
 --
 -- 1. Change marks follow your edits.
---      type `ggOhello<Esc>`   see: a green bar in the gutter and a green line behind
+--      type `ggOhello<Esc>`   see: a green `+` in the gutter and a green line behind
 --                             `hello` (an added line)
---      type `jx`              see: the next line turns blue (changed)
---      type `jjdd`            see: a red `‾` on the line below the removed one (a removal
+--      type `jx`              see: a blue `~` and a blue line on the next one (changed)
+--      type `jjdd`            see: a red `-` on the line below the removed one (a removal
 --                             right next to a change is part of that change instead)
 --    Nothing is saved; the marks diff what is in the buffer.
 --

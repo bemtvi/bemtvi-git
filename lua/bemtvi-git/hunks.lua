@@ -195,9 +195,10 @@ end
 
 -- The marks for rows `top`..`bot` (0-based, inclusive) of a buffer with `hunks`.
 --
--- An added or changed line gets a sign and a line background. Removed lines have no
--- row of their own, so they are a sign alone, on the line below the removal (`‾`), or,
--- when the removal is at the end of the buffer, on the line above it (`_`).
+-- An added (`+`) or changed (`~`) line gets a sign and a line background, the signs and
+-- tints the diff view uses. Removed lines have no row of their own, so they are a `-`
+-- sign alone, on the line below the removal, or, when the removal is at the end of the
+-- buffer, on the line above it.
 function M.marks(hunks, top, bot, opts)
   opts = opts or {}
   local signs = opts.signs ~= false
@@ -243,9 +244,9 @@ function M.marks(hunks, top, bot, opts)
       -- `new_start` is the line before the removal (0 when it removed the top).
       local below = h.new_start -- 0-based row of the line after the removal
       if opts.line_count and below >= opts.line_count then
-        mark(below - 1, "_", "GitChangesDeleteSign")
+        mark(below - 1, "-", "GitChangesDeleteSign")
       else
-        mark(below, "‾", "GitChangesDeleteSign")
+        mark(below, "-", "GitChangesDeleteSign")
       end
     else
       local add = h.old_count == 0
@@ -254,9 +255,9 @@ function M.marks(hunks, top, bot, opts)
       local last = math.min(h.new_start + h.new_count - 2, bot)
       for r = first, last do
         if add then
-          mark(r, "▎", "GitChangesAddSign", "GitChangesAddLine")
+          mark(r, "+", "GitChangesAddSign", "GitChangesAddLine")
         else
-          mark(r, "▎", "GitChangesChangeSign", "GitChangesChangeLine")
+          mark(r, "~", "GitChangesChangeSign", "GitChangesChangeLine")
         end
       end
     end

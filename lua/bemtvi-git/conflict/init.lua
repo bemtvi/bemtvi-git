@@ -10,7 +10,6 @@
 
 local model = require("bemtvi-git.conflict.model")
 local sync = require("bemtvi-git.sync")
-local fg_only = require("bemtvi-git.fg_only")
 
 local M = {}
 
@@ -53,6 +52,10 @@ local CHOICES = {
 }
 
 local PANE_NAMES = { "ours", "theirs", "result" }
+
+-- The layers' priorities, as the diff view's: a side's tint above the syntax colours
+-- wins their own backgrounds and keeps their colours; the active conflict over that.
+local PRIORITY = { syntax = 150, tint = 160, current = 170 }
 
 local state = {
   buf = nil,
@@ -111,8 +114,12 @@ local function paint_active(region)
     if region then
       local rows = pane_rows(i)
       for row = region.first, region.last do
-        marks[#marks + 1] =
-          { line = row - 1, col = 0, line_hl_group = ACTIVE[rows[row].kind], priority = 120 }
+        marks[#marks + 1] = {
+          line = row - 1,
+          col = 0,
+          line_hl_group = ACTIVE[rows[row].kind],
+          priority = PRIORITY.current,
+        }
       end
     end
     if view:bufnr() then
@@ -166,7 +173,8 @@ local function pane_marks(rows, width)
       out[#out + 1] = { line = line, col = 0, gutter_text = { { number, "LineNr" } } }
       local kind = KINDS[row.kind]
       if kind.line then
-        out[#out + 1] = { line = line, col = 0, line_hl_group = kind.line, priority = 100 }
+        out[#out + 1] =
+          { line = line, col = 0, line_hl_group = kind.line, priority = PRIORITY.tint }
       end
       if kind.sign then
         out[#out + 1] = {
@@ -199,22 +207,16 @@ local function paint_syntax()
   if not state.syntax then
     return
   end
-  fg_only.begin()
   for i, view in ipairs(state.views) do
     local marks = {}
-    local rows = state.panes[PANE_NAMES[i]]
     for _, span in ipairs(state.syntax[i] or {}) do
-      -- On a tinted row (a side's line), a group's own background would cover the tint.
-      local group = "@" .. span[4]
-      local row = rows[span[1]]
-      local tinted = row and KINDS[row.kind] and KINDS[row.kind].line ~= nil
       marks[#marks + 1] = {
         line = span[1] - 1,
         col = span[2],
         end_row = span[1] - 1,
         end_col = span[3],
-        hl_group = tinted and fg_only.group(group) or group,
-        priority = 150,
+        hl_group = "@" .. span[4],
+        priority = PRIORITY.syntax,
       }
     end
     if view:bufnr() then
