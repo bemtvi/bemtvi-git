@@ -1,0 +1,203 @@
+-- `:GitDiffSplit`: the buffer beside the file at the diff base, lined up, as you edit.
+
+local here = btv.utils.dirname(debug.getinfo(1, "S").source:sub(2))
+local S = dofile(btv.utils.joinpath(here, "support.lua"))
+local split = require("bemtvi-git.split")
+
+require("bemtvi-git").setup({})
+
+local expect = btv.test.expect
+
+local CWD = btv.cwd()
+
+local function numbered(n)
+  local out = {}
+  for i = 1, n do
+    out[i] = "l" .. i
+  end
+  return table.concat(out, "\n") .. "\n"
+end
+
+-- A repo with `f.txt` (l1..ln) committed, opened in the editor.
+local function open_file(t, n)
+  local dir = S.repo()
+  local path = S.write(dir, "f.txt", numbered(n))
+  S.git(dir, "add", "f.txt")
+  S.git(dir, "commit", "-q", "-m", "f")
+  t:cmd("edit " .. path)
+  return path, btv.buf.current()
+end
+
+-- The buffer's `virt_lines` fillers: `{ [buffer line] = count }` ("above" or "below").
+local function fillers(buf)
+  local out = {}
+  for _, m in ipairs(btv.buf.extmarks(buf, -1, 0, -1, { details = true })) do
+    local d = m[4]
+    if d.virt_lines then
+      out[#out + 1] = (m[2] + 1) .. (d.virt_lines_above and "^" or "v") .. #d.virt_lines
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+local function view_of(win)
+  return btv.win.call(win, btv.win.saveview)
+end
+
+local function base_is(t, want)
+  local got
+  local ok = pcall(function()
+    t:wait_for(function()
+      local s = split.state()
+      got = s and s.base
+      return got ~= nil and table.concat(got, "|") == table.concat(want, "|")
+    end, { tries = 300, interval = 10 })
+  end)
+  if not ok then
+    expect(got).to_equal(want)
+  end
+end
+
+btv.test.describe(":GitDiffSplit", function()
+  btv.test.before_each(function(t)
+    split.close()
+    t:cmd("silent! only!")
+    btv.o["git.base"] = nil
+    btv.o["git.merge_base"] = nil
+  end)
+
+  btv.test.after_each(function(t)
+    split.close()
+    t:cmd("silent! tabonly!")
+    t:cmd("silent! only!")
+    t:cmd("enew!")
+    t:cmd("cd " .. CWD)
+  end)
+
+  btv.test.it("lines the base up with the buffer, fillers on both sides", function(t)
+    local _, buf = open_file(t, 12)
+    -- Change l3, delete l6, add a line after l9: unsaved.
+    t:feed("3GccTHREE<Esc>6Gdd8Goadded<Esc>gg")
+    t:cmd("GitDiffSplit")
+    base_is(t, { "l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "", "l10", "l11", "l12" })
+    local s = split.state()
+    -- The buffer keeps the focus and its text; the base is a second window.
+    expect(btv.win.current()).to_equal(s.left)
+    expect(btv.win.buf(s.left)).to_equal(buf)
+    expect(#btv.win.list()).to_equal(2)
+    expect(btv.buf.lines(buf, 0, 3, false)).to_equal({ "l1", "l2", "THREE" })
+    -- Opposite the base's l6, one filler above the buffer's l7 (its line 6).
+    expect(fillers(buf)).to_equal({ "6^1" })
+    -- Neither window wraps or slides while lined up.
+    expect(btv.wo[s.left].wrap).to_equal(false)
+    expect(btv.wo[s.view:winid()].wrap).to_equal(false)
+  end)
+
+  btv.test.it("follows the edits as you type", function(t)
+    local _, buf = open_file(t, 5)
+    t:cmd("GitDiffSplit")
+    base_is(t, { "l1", "l2", "l3", "l4", "l5" })
+    t:feed("ggOtop<Esc>")
+    base_is(t, { "", "l1", "l2", "l3", "l4", "l5" })
+    t:feed("Gdd")
+    base_is(t, { "", "l1", "l2", "l3", "l4", "l5" })
+    t:wait_for(function()
+      -- The removed l5 was the last line: its filler is below the buffer's last one.
+      return table.concat(fillers(buf), ",") == "5v1"
+    end)
+  end)
+
+  btv.test.it("scrolls and moves the cursor together, by the line", function(t)
+    local _, buf = open_file(t, 120)
+    -- Ten lines removed in the middle: from there on, buffer line N is base row N + 10.
+    t:feed("20G10ddgg")
+    t:cmd("GitDiffSplit")
+    t:wait_for(split.state)
+    local s = split.state()
+    local left, right = s.left, s.view:winid()
+    expect(btv.buf.lines(buf, 19, 20, false)).to_equal({ "l30" })
+    -- Scroll the buffer to its line 25 (l35): the base shows l35's row.
+    btv.win.set_topline(left, 25)
+    t:wait_for(function()
+      return view_of(right).topline == 35
+    end)
+    -- Scroll the base two rows: the buffer follows to the line on that row.
+    btv.win.set_current(right)
+    t:wait_for(function()
+      return btv.win.current() == right
+    end)
+    t:feed("<C-e><C-e>")
+    t:wait_for(function()
+      return view_of(right).topline == 37 and view_of(left).topline == 27
+    end)
+    -- The cursor too: buffer line 60 (l70) is on the base's row 70.
+    btv.win.set_current(left)
+    t:wait_for(function()
+      return btv.win.current() == left
+    end)
+    t:feed("60G")
+    t:wait_for(function()
+      return view_of(right).lnum == 70
+    end)
+    -- And the ten removed lines stand as one run of fillers above the buffer's l30.
+    expect(fillers(buf)).to_equal({ "20^10" })
+    -- With l30 (line 20) on top, the buffer draws that run above it: the base starts at
+    -- the run's first row, its l20.
+    btv.win.set_topline(left, 20)
+    t:wait_for(function()
+      return view_of(right).topline == 20
+    end)
+    -- Scrolling the base down into the run skips past it (the buffer can't show part of
+    -- it); scrolling back up lands on its start.
+    btv.win.set_current(right)
+    t:wait_for(function()
+      return btv.win.current() == right
+    end)
+    t:feed("<C-e>")
+    t:wait_for(function()
+      return view_of(right).topline == 31 and view_of(left).topline == 21
+    end)
+    t:feed("<C-y>")
+    t:wait_for(function()
+      return view_of(right).topline == 20 and view_of(left).topline == 20
+    end)
+  end)
+
+  btv.test.it("shows a new file as all fillers on the base side", function(t)
+    local dir = S.repo()
+    local path = S.write(dir, "new.txt", "a\nb\n")
+    t:cmd("edit " .. path)
+    t:cmd("GitDiffSplit")
+    base_is(t, { "", "" })
+  end)
+
+  btv.test.it("closes with :GitDiffSplit or q, giving the buffer back as it was", function(t)
+    local _, buf = open_file(t, 5)
+    local left = btv.win.current()
+    btv.wo[left].wrap = true
+    t:feed("ggdd")
+    t:cmd("GitDiffSplit")
+    t:wait_for(split.state)
+    expect(#fillers(buf)).to_equal(1)
+    t:cmd("GitDiffSplit")
+    t:wait_for(function()
+      return split.state() == nil and #btv.win.list() == 1
+    end)
+    expect(fillers(buf)).to_equal({})
+    expect(btv.wo[left].wrap).to_equal(true)
+    expect(btv.buf.lines(buf, 0, 1, false)).to_equal({ "l2" })
+    -- q in the base pane closes it too.
+    t:cmd("GitDiffSplit")
+    t:wait_for(split.state)
+    btv.win.set_current(split.state().view:winid())
+    t:wait_for(function()
+      return btv.win.current() ~= left
+    end)
+    t:feed("q")
+    t:wait_for(function()
+      return split.state() == nil and #btv.win.list() == 1
+    end)
+    expect(fillers(buf)).to_equal({})
+  end)
+end)

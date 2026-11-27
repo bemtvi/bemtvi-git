@@ -5,6 +5,7 @@
 --   change marks      every buffer's added / changed / removed lines, as a gutter sign
 --                     and a line background, following unsaved edits
 --   :GitDiff [file]   a file's diff against the diff base, unified or side by side
+--   :GitDiffSplit     this buffer beside the file at the diff base, lined up, as you edit
 --   :GitConflict      a conflicted buffer's sides over the result, to choose from
 --   :GitBlame [file]  who last changed each line, a commit's run headed in the gutter
 --   :GitShow [rev[:path]]  a file as a revision has it, read-only
@@ -30,6 +31,7 @@
 --                   characters), init.lua (the panes)
 --   conflict/       the conflict view: model.lua (markers, panes), init.lua (the panes)
 --   sync.lua        keeps panes that line up row for row scrolled together
+--   split.lua       the editing split (:GitDiffSplit)
 --   blame.lua       the blame view
 --   show.lua        a file at a revision
 --   highlights.lua  theme-derived colours
@@ -38,6 +40,7 @@ local highlights = require("bemtvi-git.highlights")
 local picker = require("bemtvi-git.picker")
 local hunks = require("bemtvi-git.hunks")
 local diff = require("bemtvi-git.diff")
+local split = require("bemtvi-git.split")
 
 local M = {}
 
@@ -57,6 +60,7 @@ local configured = false
 local function base_changed()
   hunks.refresh_all()
   diff.base_changed()
+  split.base_changed()
 end
 
 -- `setup(opts)`: install the options, the picker and `:GitChanges`. Idempotent.
@@ -154,6 +158,11 @@ function M.setup(opts)
     end
     M.diff({ file = btv.utils.normalize(btv.fname.modify(file, ":p")) })
   end, { nargs = "?", complete = "file", desc = "Diff a file against the git diff base" })
+  btv.command("GitDiffSplit", function()
+    split.toggle():catch(function(e)
+      btv.notify(tostring(e), btv.log.levels.ERROR)
+    end)
+  end, { desc = "Edit this buffer beside the file at the git diff base, lined up" })
   btv.command("GitConflict", function()
     M.conflict()
   end, { desc = "Resolve this buffer's merge conflicts side by side" })
