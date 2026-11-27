@@ -4,19 +4,22 @@
 Table of Contents                               *bemtvi-git-table-of-contents*
 
 1. Commands                                              |bemtvi-git-commands|
-2. Change marks                                      |bemtvi-git-change-marks|
-3. Diff base                                            |bemtvi-git-diff-base|
-4. Configuration                                    |bemtvi-git-configuration|
-5. Highlights                                          |bemtvi-git-highlights|
-6. Lua API                                                |bemtvi-git-lua-api|
+2. Diff view                                            |bemtvi-git-diff-view|
+3. Change marks                                      |bemtvi-git-change-marks|
+4. Diff base                                            |bemtvi-git-diff-base|
+5. Configuration                                    |bemtvi-git-configuration|
+6. Highlights                                          |bemtvi-git-highlights|
+7. Lua API                                                |bemtvi-git-lua-api|
 
 Git integration for bemtvi. Its features compare against one diff base you
 choose.
 
-`:GitChanges` opens a picker of every changed file: staged, unstaged, deleted
-and renamed files first, then untracked files, newest first, so the file you
-just created is the first untracked row. In every buffer, added, changed and
-removed lines are marked in the gutter and with a line background, as you type.
+`:GitDiff` shows a file's diff against that base in its own tab, unified or
+side by side. `:GitChanges` opens a picker of every changed file: staged,
+unstaged, deleted and renamed files first, then untracked files, newest first,
+so the file you just created is the first untracked row. In every buffer,
+added, changed and removed lines are marked in the gutter and with a line
+background, as you type.
 
 The diff base is `HEAD` unless you say otherwise, and it is a workspace option:
 a workspace for a branch under review can compare against `origin/main` while
@@ -29,7 +32,8 @@ every other session keeps `HEAD`.
 1. Commands                                              *bemtvi-git-commands*
 
 >
-    :GitChanges    Pick a file changed against the diff base.
+    :GitChanges        Pick a file changed against the diff base.
+    :GitDiff [file]    Show a file's diff against the diff base (default: this buffer's).
 <
 
 Each row leads with the two porcelain status letters (`git status --short`
@@ -56,12 +60,62 @@ repository inside this one, which git does not walk into: it is one row spelled
 with a trailing slash (`?? vendor/lib/`), and `<CR>` opens its directory
 listing. The preview pane shows the highlighted file; `<CR>` opens it in the
 main editor area (`<C-t>` / `<C-x>` / `<C-v>` in a tab or split, as in every
-picker). The picker lists the repository that contains the editor's working
-directory (`:pwd`).
+picker), and `<C-o>` opens its diff instead. The picker lists the repository
+that contains the editor's working directory (`:pwd`).
 
 
 ==============================================================================
-2. Change marks                                      *bemtvi-git-change-marks*
+2. Diff view                                            *bemtvi-git-diff-view*
+
+`:GitDiff` opens the diff of the current buffer's file (or of `[file]`) in a
+new tab. The new side is the buffer as it is now, unsaved edits included, and
+the diff follows your edits while it is open. The old side is the file at the
+diff base. A file not in the base is all added lines.
+
+>
+    ⋯ 2 unchanged lines
+     3  3  fn main() {
+     4     -    println!("old");        removed line: red tint, `-` sign
+        4  +    println!("new");        added line: green tint, `+` sign
+     5  5  }
+    ⋯ 40 unchanged lines
+<
+
+The gutter numbers each row in both versions. The characters that changed
+within a pair of removed and added lines are marked more strongly, and the
+change under the cursor stands out from the rest.
+
+Side by side, the old version is on the left and the new one on the right, row
+for row: a filler row (`╌`) stands opposite a line the other side does not
+have, and the two panes scroll and move their cursors together.
+
+Keys in a diff pane:
+
+>
+    ]c  [c      next / previous change ("change 2/5" on the message line)
+    ]C  [C      last / first change
+    s           toggle side by side
+    a           toggle every line / only the changes and their context
+    +  -        one line more / less of context around each change
+    w           toggle line wrap (unified only)
+    R           read the diff again
+    <CR>        close the diff and open the file at the line under the cursor
+    q           close the diff (every pane, and its tab)
+<
+
+The right-click menu has the layout toggles and `<CR>` too. Each version is
+coloured by its language's tree-sitter grammar when one is installed (up to 1
+MB per version).
+
+`git.diff_layout` (`"unified"` or `"side_by_side"`) and `git.diff_context`
+(default `3`) set how a diff opens; the keys change only the diff on screen. A
+diff that compares against the diff base opens again against the new base when
+`git.base` or `git.merge_base` changes. `:GitDiff` with no argument in a diff
+pane diffs the same file again.
+
+
+==============================================================================
+3. Change marks                                      *bemtvi-git-change-marks*
 
 Every file buffer in a repository shows how it differs from the diff base, line
 by line:
@@ -102,7 +156,7 @@ Turn either half off with an option:
 
 
 ==============================================================================
-3. Diff base                                            *bemtvi-git-diff-base*
+4. Diff base                                            *bemtvi-git-diff-base*
 
 Two options decide what "changed" means, for the picker and the change marks
 alike:
@@ -129,7 +183,7 @@ show up as changes of yours. A base that does not resolve is reported by name.
 
 
 ==============================================================================
-4. Configuration                                    *bemtvi-git-configuration*
+5. Configuration                                    *bemtvi-git-configuration*
 
 The plugin sets itself up when it loads, unless your config has already called
 `setup()`. Call `setup()` to change the options' defaults, from your
@@ -141,6 +195,8 @@ The plugin sets itself up when it loads, unless your config has already called
       merge_base = false,     -- default for git.merge_base
       change_signs = true,    -- default for git.change_signs
       change_lines = true,    -- default for git.change_lines
+      diff_layout = "unified",  -- default for git.diff_layout ("unified" or "side_by_side")
+      diff_context = 3,       -- default for git.diff_context
     })
 <
 
@@ -153,7 +209,7 @@ marks when you show them.
 
 
 ==============================================================================
-5. Highlights                                          *bemtvi-git-highlights*
+6. Highlights                                          *bemtvi-git-highlights*
 
 Every group defaults to a colour of the active theme and yields to a
 colorscheme or a user definition:
@@ -170,19 +226,42 @@ colorscheme or a user definition:
     GitChangesDeleteSign  gutter sign of removed lines
     GitChangesAddLine     line background of an added line
     GitChangesChangeLine  line background of a changed line
+    GitDiffAdd            diff view: an added line
+    GitDiffDelete         diff view: a removed line
+    GitDiffAddCurrent     diff view: an added line of the change under the cursor
+    GitDiffDeleteCurrent  diff view: a removed line of the change under the cursor
+    GitDiffFillerCurrent  diff view: a filler row of the change under the cursor
+    GitDiffAddText        diff view: the added characters within a changed line
+    GitDiffDeleteText     diff view: the removed characters within a changed line
 <
+
+The diff view's gutter signs use `GitChangesAddSign` and
+`GitChangesDeleteSign`.
 
 The line backgrounds are each accent faded into the theme's background, so
 text stays legible.
 
 
 ==============================================================================
-6. Lua API                                                *bemtvi-git-lua-api*
+7. Lua API                                                *bemtvi-git-lua-api*
 
 >lua
     local gc = require("bemtvi-git")
     gc.pick(opts)     -- open the picker; opts are btv.picker.open overrides
     gc.list(dir)      -- promise of { root, files }: the rows the picker shows
+    gc.diff(spec)     -- promise: open a diff (what :GitDiff runs)
+<
+
+`diff(spec)` takes:
+
+>
+    file        the file (an absolute path), required
+    buf         diff this buffer's text (default: the file's buffer when one is loaded,
+                else the file on disk)
+    rev         the old side's revision (default: the diff base)
+    merge_base  compare against the merge base of rev and HEAD
+    new_rev     diff the file at this revision instead of the working copy; the old
+                side then defaults to its first parent (new_rev^)
 <
 
 Each file in `list()` is `{ rel, path, index, worktree, orig, kind, mtime, dir

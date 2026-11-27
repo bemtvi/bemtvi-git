@@ -25,6 +25,15 @@
 --                             commit (`HEAD~1`), so its changes show up too
 --      type `<Space>gB`       see: back to HEAD
 --
+-- 4. The diff.
+--      type `<Space>gd`       see: a new tab with README.md's diff against the base: your
+--                             edits from step 1, with a few lines of context around them
+--      type `s`               see: side by side, the old version on the left
+--      type `]c`              see: the cursor on the next change, `change 2/2` below
+--      type `a`               see: every line of the file, not only the changes
+--      type `q`               see: the diff closes, back where you were
+--    In the `<Space>gc` picker, `<C-o>` opens the highlighted file's diff the same way.
+--
 -- Undo your edits with `u` (or `:e!`) when done.
 
 btv.g.mapleader = " "
@@ -44,6 +53,9 @@ btv.plugins({
 btv.keymap.set("n", "<leader>gc", function()
   require("bemtvi-git").pick()
 end, { desc = "bemtvi-git: changed files" })
+btv.keymap.set("n", "<leader>gd", function()
+  btv.cmd("GitDiff")
+end, { desc = "bemtvi-git: this file's diff" })
 btv.keymap.set("n", "<leader>gb", function()
   btv.wso["git.base"] = "HEAD~1"
   btv.notify("bemtvi-git: comparing against HEAD~1")

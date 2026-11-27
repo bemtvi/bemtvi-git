@@ -4,6 +4,7 @@
 --                     first
 --   change marks      every buffer's added / changed / removed lines, as a gutter sign
 --                     and a line background, following unsaved edits
+--   :GitDiff [file]   a file's diff against the diff base, unified or side by side
 --
 -- The diff base is two options, so a workspace can override them like any other:
 --
@@ -15,16 +16,21 @@
 --
 --   btv.o["git.change_signs"]   show change marks in the gutter     (default true)
 --   btv.o["git.change_lines"]   show them as line backgrounds        (default true)
+--   btv.o["git.diff_layout"]    how a diff opens: "unified" or "side_by_side"
+--   btv.o["git.diff_context"]   lines shown around each change in a diff (default 3)
 --
 -- Module map:
 --   status.lua      the changed-file list (btv.git.status + mtimes)
 --   picker.lua      the `git_changed` picker source
 --   hunks.lua       the per-buffer change marks (btv.git.diff_file + a decor provider)
+--   diff/           the diff view: model.lua (lines and layouts), inline.lua (changed
+--                   characters), init.lua (the panes)
 --   highlights.lua  theme-derived colours
 
 local highlights = require("bemtvi-git.highlights")
 local picker = require("bemtvi-git.picker")
 local hunks = require("bemtvi-git.hunks")
+local diff = require("bemtvi-git.diff")
 
 local M = {}
 
@@ -33,10 +39,18 @@ local OPTS = {
   merge_base = "boolean",
   change_signs = "boolean",
   change_lines = "boolean",
+  diff_layout = "string",
+  diff_context = "number",
 }
 
 local installed = false
 local configured = false
+
+-- The base moved: the change marks and an open diff follow it.
+local function base_changed()
+  hunks.refresh_all()
+  diff.base_changed()
+end
 
 -- `setup(opts)`: install the options, the picker and `:GitChanges`. Idempotent.
 --
@@ -45,6 +59,8 @@ local configured = false
 -- opts.merge_base     default for git.merge_base     (default false)
 -- opts.change_signs   default for git.change_signs   (default true)
 -- opts.change_lines   default for git.change_lines   (default true)
+-- opts.diff_layout    default for git.diff_layout    (default "unified")
+-- opts.diff_context   default for git.diff_context   (default 3)
 -- ```
 --
 -- These set the options' defaults; a value set through `btv.o` or `btv.wso` still wins.
@@ -58,6 +74,22 @@ function M.setup(opts)
       error("bemtvi-git.setup: " .. k .. " must be a " .. OPTS[k] .. ", got " .. type(v), 2)
     end
   end
+  if
+    opts.diff_layout ~= nil
+    and opts.diff_layout ~= "unified"
+    and opts.diff_layout ~= "side_by_side"
+  then
+    error(
+      "bemtvi-git.setup: diff_layout must be 'unified' or 'side_by_side', got " .. opts.diff_layout,
+      2
+    )
+  end
+  if opts.diff_context ~= nil and (opts.diff_context < 0 or opts.diff_context % 1 ~= 0) then
+    error(
+      "bemtvi-git.setup: diff_context must be a whole number of lines, got " .. opts.diff_context,
+      2
+    )
+  end
   -- Only a setup() that got past its validation counts: after a mistyped one, the
   -- auto-setup still installs the plugin with its defaults.
   configured = true
@@ -66,13 +98,13 @@ function M.setup(opts)
     type = "string",
     default = opts.base or "HEAD",
     desc = "revision the changed files and change marks compare against",
-    on_change = hunks.refresh_all,
+    on_change = base_changed,
   })
   btv.option.define("git.merge_base", {
     type = "boolean",
     default = opts.merge_base == true,
     desc = "compare against the merge base of git.base and HEAD",
-    on_change = hunks.refresh_all,
+    on_change = base_changed,
   })
   btv.option.define("git.change_signs", {
     type = "boolean",
@@ -87,12 +119,34 @@ function M.setup(opts)
     on_change = hunks.repaint,
   })
 
+  btv.option.define("git.diff_layout", {
+    type = "string",
+    default = opts.diff_layout or "unified",
+    desc = "how a diff opens: unified or side_by_side",
+  })
+  btv.option.define("git.diff_context", {
+    type = "number",
+    default = opts.diff_context or 3,
+    desc = "lines shown around each change in a diff",
+  })
+
   highlights.apply()
   picker.register()
   hunks.install()
   btv.command("GitChanges", function()
     picker.open()
   end, { desc = "Pick a file changed against the git diff base" })
+  btv.command("GitDiff", function(args)
+    -- In a diff pane, no argument is the diffed file again (against the current base).
+    local file = args.args ~= "" and args.args
+      or diff.file_here()
+      or btv.buf.name(btv.buf.current())
+    if file == nil or file == "" then
+      btv.notify("bemtvi-git: this buffer has no file to diff", btv.log.levels.WARN)
+      return
+    end
+    M.diff({ file = btv.utils.normalize(btv.fname.modify(file, ":p")) })
+  end, { nargs = "?", complete = "file", desc = "Diff a file against the git diff base" })
 
   if not installed then
     installed = true
@@ -113,6 +167,15 @@ end
 -- `btv.picker.open` overrides.
 function M.pick(opts)
   return picker.open(opts)
+end
+
+-- `diff(spec)` -> promise: open a file's diff in a new tab (what `:GitDiff` runs). See
+-- `bemtvi-git.diff`'s `open` for `spec`; failures are also said with `btv.notify`.
+function M.diff(spec)
+  return diff.open(spec):catch(function(e)
+    btv.notify(tostring(e), btv.log.levels.ERROR)
+    error(e, 0)
+  end)
 end
 
 -- `list(dir)` -> promise of `{ root, files }`: the changed files the picker shows, for

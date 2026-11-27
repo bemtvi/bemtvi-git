@@ -40,6 +40,7 @@ function M.row(f)
     path = f.path,
     rel = f.rel,
     kind = f.kind,
+    dir = f.dir,
   }
 end
 
@@ -64,6 +65,24 @@ local function confirm(item, mode, layer)
   btv.picker.edit(item, mode, layer)
 end
 
+-- `<C-o>`: the file's diff against the diff base, instead of the file.
+local function alt(item)
+  if not item.path then
+    btv.notify(PREFIX .. item.rel .. " is deleted; there is no file to diff", btv.log.levels.WARN)
+    return
+  end
+  if item.dir then
+    btv.notify(
+      PREFIX .. item.rel .. " is a repository of its own; it has no diff here",
+      btv.log.levels.WARN
+    )
+    return
+  end
+  require("bemtvi-git.diff").open({ file = item.path }):catch(function(e)
+    btv.notify(tostring(e), btv.log.levels.ERROR)
+  end)
+end
+
 function M.register()
   btv.picker.source({
     name = "git_changed",
@@ -72,6 +91,8 @@ function M.register()
     layer = "main",
     items = items,
     confirm = confirm,
+    alt = alt,
+    alt_desc = "Open the file's diff",
   })
 end
 

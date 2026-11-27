@@ -60,4 +60,41 @@ btv.test.describe("examples/init.lua", function()
     t:feed("<Space>gB")
     expect(btv.o["git.base"]).to_be("HEAD")
   end)
+
+  btv.test.it("4: <Space>gd opens the diff; s, ]c, a and q do what the notes say", function(t)
+    local diff = require("bemtvi-git.diff")
+    local dir = S.repo()
+    local path = S.write(dir, "README.md", "one\ntwo\nthree\nfour\n")
+    S.git(dir, "add", "README.md")
+    S.git(dir, "commit", "-q", "-m", "readme")
+    t:cmd("edit " .. path)
+    t:feed("ggOhello<Esc>jxjjdd") -- step 1's edits
+    t:feed("<Space>gd")
+    local function shown(panes)
+      local st = diff.state()
+      return st and st.shown and #st.panes == panes and st
+    end
+    t:wait_for(function()
+      return shown(1)
+    end, { tries = 300, interval = 10, message = "the diff never opened" })
+    expect(#diff.state().hunks).to_be(2)
+    t:feed("s")
+    t:wait_for(function()
+      return shown(2)
+    end, { tries = 300, interval = 10, message = "never went side by side" })
+    t:feed("]c")
+    t:wait_for(function()
+      return t:message() == "change 2/2"
+    end, { tries = 300, interval = 10, message = "]c said nothing" })
+    local before = #diff.state().panes[1]
+    t:feed("a")
+    t:wait_for(function()
+      local st = shown(2)
+      return st and #st.panes[1] >= before
+    end, { tries = 300, interval = 10, message = "a showed no more lines" })
+    t:feed("q")
+    t:wait_for(function()
+      return diff.state() == nil and btv.buf.name(btv.buf.current()) == path
+    end, { tries = 300, interval = 10, message = "q didn't close the diff" })
+  end)
 end)

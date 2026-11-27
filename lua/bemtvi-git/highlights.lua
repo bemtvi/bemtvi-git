@@ -24,6 +24,16 @@ function M.defaults()
     GitChangesDeleteSign = { fg = p.red },
     GitChangesAddLine = { bg = btv.hl.blend(p.green, p.bg, 0.15) },
     GitChangesChangeLine = { bg = btv.hl.blend(p.blue, p.bg, 0.15) },
+    -- The diff view: every change a faint tint, the one the cursor is in a stronger one
+    -- (with a very subtle grey on its filler rows), and its changed characters stronger
+    -- still.
+    GitDiffAdd = { bg = btv.hl.blend(p.green, p.bg, 0.1) },
+    GitDiffDelete = { bg = btv.hl.blend(p.red, p.bg, 0.1) },
+    GitDiffAddCurrent = { bg = btv.hl.blend(p.green, p.bg, 0.22) },
+    GitDiffDeleteCurrent = { bg = btv.hl.blend(p.red, p.bg, 0.22) },
+    GitDiffFillerCurrent = { bg = btv.hl.blend(p.fg, p.bg, 0.04) },
+    GitDiffAddText = { bg = btv.hl.blend(p.green, p.bg, 0.4) },
+    GitDiffDeleteText = { bg = btv.hl.blend(p.red, p.bg, 0.4) },
   }
 end
 

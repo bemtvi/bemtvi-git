@@ -5,6 +5,8 @@ you choose, per workspace if you like.
 
 - **`:GitChanges`** — a picker of every changed file: tracked changes first, then untracked files,
   newest first.
+- **`:GitDiff`** — a file's diff against the base in its own tab, unified or side by side, with
+  collapsed context, the changed characters marked, and syntax colours for both versions.
 - **Change marks** — every buffer's added, changed and removed lines in the gutter and as a line
   background, following unsaved edits.
 - **A per-workspace diff base** — `HEAD` by default; set `git.base` to `origin/main` (and
