@@ -14,6 +14,7 @@
 local model = require("bemtvi-git.diff.model")
 local status = require("bemtvi-git.status")
 local sync = require("bemtvi-git.sync")
+local fg_only = require("bemtvi-git.fg_only")
 
 local M = {}
 
@@ -173,11 +174,14 @@ local function pane_marks(pane, pane_index, side_by_side, width)
 end
 
 -- The version's colours on the rows showing it. A deleted line takes the old version's,
--- the rest the new one's; an unchanged line reads the same in both.
+-- the rest the new one's; an unchanged line reads the same in both. On a changed row
+-- the colours leave out a group's own background, so the diff tint under them shows
+-- (markdown's inline code would cover it otherwise).
 local function syntax_marks(pane)
   if not state.syntax then
     return {}
   end
+  fg_only.begin()
   local out = {}
   for i, row in ipairs(pane) do
     local spans
@@ -186,13 +190,15 @@ local function syntax_marks(pane)
     elseif row.kind then
       spans = state.syntax.new[row.new]
     end
+    local tinted = KINDS[row.kind] and KINDS[row.kind].line ~= nil
     for _, span in ipairs(spans or {}) do
+      local group = "@" .. span[3]
       out[#out + 1] = {
         line = i - 1,
         col = span[1],
         end_row = i - 1,
         end_col = span[2],
-        hl_group = "@" .. span[3],
+        hl_group = tinted and fg_only.group(group) or group,
         priority = 150,
       }
     end

@@ -193,6 +193,33 @@ btv.test.describe(":GitConflict", function()
     end)
   end)
 
+  btv.test.it("lets a side's tint show through code that has its own background", function(t)
+    btv.hl.define(0, "@markup.raw", { fg = "#a0a0a0", bg = "#303030" })
+    local dir = btv.test.tempdir()
+    local path = S.write(
+      dir,
+      "doc.md",
+      "keep `same`\n<<<<<<< HEAD\nours `a`\n=======\ntheirs `b`\n>>>>>>> other\n"
+    )
+    t:cmd("edit " .. path)
+    t:cmd("GitConflict")
+    t:wait_for(shown)
+    local function group_at(row, col)
+      for _, span in ipairs(t:highlights(row)) do
+        if span[1] <= col and col < span[2] then
+          return span[3]
+        end
+      end
+    end
+    -- The ours pane has focus: row 1 is common, row 2 the ours side.
+    btv.win.set_current(conflict._views()[1]:winid())
+    t:wait_for(function()
+      return group_at(1, 6) ~= nil and group_at(2, 6) ~= nil
+    end)
+    expect(group_at(1, 6)).to_equal("@markup.raw")
+    expect(group_at(2, 6)).to_equal("GitFgOnly__markup_raw")
+  end)
+
   btv.test.it("says so on a buffer with no conflict markers", function(t)
     t:cmd("enew")
     btv.buf.set_lines(0, 0, -1, false, { "nothing", "here" })

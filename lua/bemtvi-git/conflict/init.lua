@@ -10,6 +10,7 @@
 
 local model = require("bemtvi-git.conflict.model")
 local sync = require("bemtvi-git.sync")
+local fg_only = require("bemtvi-git.fg_only")
 
 local M = {}
 
@@ -198,15 +199,21 @@ local function paint_syntax()
   if not state.syntax then
     return
   end
+  fg_only.begin()
   for i, view in ipairs(state.views) do
     local marks = {}
+    local rows = state.panes[PANE_NAMES[i]]
     for _, span in ipairs(state.syntax[i] or {}) do
+      -- On a tinted row (a side's line), a group's own background would cover the tint.
+      local group = "@" .. span[4]
+      local row = rows[span[1]]
+      local tinted = row and KINDS[row.kind] and KINDS[row.kind].line ~= nil
       marks[#marks + 1] = {
         line = span[1] - 1,
         col = span[2],
         end_row = span[1] - 1,
         end_col = span[3],
-        hl_group = "@" .. span[4],
+        hl_group = tinted and fg_only.group(group) or group,
         priority = 150,
       }
     end

@@ -306,4 +306,49 @@ btv.test.describe(":GitDiff", function()
     expect_pane(t, 1, { "l1", "l2", "l3", "THREE", "l4", "l5", "l6", "⋯ 6 unchanged lines" })
     expect(diff.state().title:find("f.txt (HEAD^ → HEAD)", 1, true) ~= nil).to_equal(true)
   end)
+
+  btv.test.it("lets the diff tint show through code that has its own background", function(t)
+    -- Inline code with a background, as many themes give markdown's `code`.
+    btv.hl.define(0, "@markup.raw", { fg = "#a0a0a0", bg = "#303030", italic = true })
+    local dir = S.repo()
+    local path = S.write(dir, "doc.md", "keep `same` here\nuse `old` now\n")
+    S.git(dir, "add", "doc.md")
+    S.git(dir, "commit", "-q", "-m", "doc")
+    t:cmd("edit " .. path)
+    t:feed("jccuse `new` now<Esc>")
+    t:cmd("GitDiff")
+    t:wait_for(function()
+      return pane_count() == 1
+    end)
+    -- Row 1 is unchanged, 2 the removed line, 3 the added one.
+    local function group_at(row, col)
+      for _, span in ipairs(t:highlights(row)) do
+        if span[1] <= col and col < span[2] then
+          return span[3]
+        end
+      end
+    end
+    t:wait_for(function()
+      return group_at(1, 6) ~= nil and group_at(3, 4) ~= nil
+    end)
+    -- Unchanged code keeps its own look, background and all.
+    expect(group_at(1, 6)).to_equal("@markup.raw")
+    -- On the changed rows the code's colours come without its background (column 4 is
+    -- the opening backtick: code, but not one of the changed characters, which take
+    -- the stronger diff colour over everything).
+    local fg = group_at(3, 4)
+    expect(fg).to_equal("GitFgOnly__markup_raw")
+    expect(group_at(2, 4)).to_equal(fg)
+    expect(group_at(3, 5)).to_equal("GitDiffAddText")
+    local def = btv.hl.get(0, { name = fg, link = false })
+    expect(def.bg).to_equal(nil)
+    expect(def.fg).to_equal(0xa0a0a0)
+    expect(def.italic).to_equal(true)
+    -- A new theme reaches the copy at once.
+    btv.hl.define(0, "@markup.raw", { fg = "#00ff00", bg = "#111111" })
+    t:cmd("doautocmd ColorScheme")
+    t:wait_for(function()
+      return btv.hl.get(0, { name = fg, link = false }).fg == 0x00ff00
+    end)
+  end)
 end)

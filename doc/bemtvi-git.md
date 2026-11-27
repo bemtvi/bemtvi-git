@@ -91,7 +91,10 @@ q           close the diff (every pane, and its tab)
 ```
 
 The right-click menu has the layout toggles and `<CR>` too. Each version is coloured by its
-language's tree-sitter grammar when one is installed (up to 1 MB per version).
+language's tree-sitter grammar when one is installed (up to 1 MB per version). On a changed
+line the diff tint wins over a syntax group's own background, such as markdown's inline code,
+as in vim's diff mode; unchanged lines keep it. The conflict view does the same on each side's
+lines.
 
 `git.diff_layout` (`"unified"` or `"side_by_side"`) and `git.diff_context` (default `3`) set how a
 diff opens; the keys change only the diff on screen. A diff that compares against the diff base
