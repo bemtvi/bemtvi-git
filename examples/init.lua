@@ -34,12 +34,18 @@
 --      type `q`               see: the diff closes, back where you were
 --    In the `<Space>gc` picker, `<C-o>` opens the highlighted file's diff the same way.
 --
--- 5. Merge conflicts (in a repository a merge stopped on, not this one).
---      open a conflicted file, type `<Space>gx`
---                             see: ours and theirs side by side over the result
---      type `co`              see: ours written into the buffer in place of the markers
---      type `cu`              see: the markers back
---      type `q`               see: the view closes; `:w` and `git add` when you're done
+-- 5. Merge conflicts, on a sample left mid-merge (examples/conflict.py: five conflicts,
+--    one diff3-style, empty sides, two a line apart, marker look-alikes).
+--      type `:e examples/conflict.py`, then `<Space>gx`
+--                             see: ours and theirs side by side over the result, the
+--                             cursor on conflict 1 (diff3: its base section left out)
+--      type `co`              see: ours written into the buffer in place of the markers,
+--                             `conflict 1 resolved, 4 open` below
+--      type `]c`              see: conflict 2, where ours is empty and theirs adds a class
+--      type `ct`              see: theirs written in; its `========` line is text, kept
+--      type `cu`              see: conflict 2's markers back
+--      type `q`               see: the view closes; `:e!` to drop the choices (in a real
+--                             merge you'd `:w` and `git add` instead)
 --
 -- 6. Blame and history.
 --      type `<Space>gl`       see: README.md as HEAD has it, each commit's lines headed by

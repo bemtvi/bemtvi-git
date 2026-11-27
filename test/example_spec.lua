@@ -14,6 +14,19 @@ local function sign(t, row)
 end
 
 btv.test.describe("examples/init.lua", function()
+  -- The conflict sample is a file of this repo: whatever a step did to it stays in its
+  -- buffer only, which goes, so later spec files don't see it on screen.
+  btv.test.after_each(function(t)
+    require("bemtvi-git.conflict").close()
+    local sample = btv.utils.joinpath(root, "examples", "conflict.py")
+    for _, b in ipairs(btv.buf.list()) do
+      if btv.buf.name(b) == sample then
+        t:cmd("enew!")
+        t:cmd("bwipeout! " .. b)
+      end
+    end
+  end)
+
   btv.test.it("1: marks follow the edits the notes describe", function(t)
     local dir = S.repo()
     local path = S.write(dir, "README.md", "one\ntwo\nthree\nfour\n")
@@ -98,45 +111,69 @@ btv.test.describe("examples/init.lua", function()
     end, { tries = 300, interval = 10, message = "q didn't close the diff" })
   end)
 
-  btv.test.it(
-    "5: <Space>gx opens the conflict view; co, cu and q do what the notes say",
-    function(t)
-      local conflict = require("bemtvi-git.conflict")
-      local dir = S.repo()
-      local path = S.write(dir, "c.txt", "one\ntwo\n")
-      S.git(dir, "add", "c.txt")
-      S.git(dir, "commit", "-q", "-m", "c")
-      S.git(dir, "checkout", "-q", "-b", "other")
-      S.write(dir, "c.txt", "one\nTHEIRS\n")
-      S.git(dir, "commit", "-q", "-am", "theirs")
-      S.git(dir, "checkout", "-q", "main")
-      S.write(dir, "c.txt", "one\nOURS\n")
-      S.git(dir, "commit", "-q", "-am", "ours")
-      S.try_git(dir, "merge", "-q", "other")
-      t:cmd("edit " .. path)
-      local buf = btv.buf.current()
-      t:wait_for(function()
-        return btv.buf.lines(buf, 0, -1, false)[2] == "<<<<<<< HEAD"
-      end, { tries = 300, interval = 10, message = "the merge didn't conflict" })
-      t:feed("<Space>gx")
-      t:wait_for(function()
-        local s = conflict.state()
-        return s and s.shown
-      end, { tries = 300, interval = 10, message = "the conflict view never opened" })
-      t:feed("co")
-      t:wait_for(function()
-        return btv.buf.lines(buf, 0, -1, false)[2] == "OURS"
-      end, { tries = 300, interval = 10, message = "co wrote nothing" })
-      t:feed("cu")
-      t:wait_for(function()
-        return btv.buf.lines(buf, 0, -1, false)[2] == "<<<<<<< HEAD"
-      end, { tries = 300, interval = 10, message = "cu didn't put the markers back" })
-      t:feed("q")
-      t:wait_for(function()
-        return conflict.state() == nil
-      end, { tries = 300, interval = 10, message = "q didn't close the view" })
+  btv.test.it("5: <Space>gx on examples/conflict.py: co, ]c, ct, cu and q", function(t)
+    local conflict = require("bemtvi-git.conflict")
+    local path = btv.utils.joinpath(root, "examples", "conflict.py")
+    t:cmd("edit " .. path)
+    local buf = btv.buf.current()
+    t:feed("<Space>gx")
+    t:wait_for(function()
+      local s = conflict.state()
+      return s and s.shown
+    end, { tries = 300, interval = 10, message = "the conflict view never opened" })
+    local s = conflict.state()
+    expect(#s.regions).to_be(5)
+    -- Conflict 1 is diff3 style: the base section is left out of the panes.
+    expect(s.panes[1][s.regions[1].first]).to_be("@dataclass(frozen=True)")
+    expect(s.panes[2][s.regions[1].first]).to_be("@dataclass")
+    local function file_has(line)
+      for _, l in ipairs(btv.buf.lines(buf, 0, -1, false)) do
+        if l == line then
+          return true
+        end
+      end
+      return false
     end
-  )
+    -- Each open conflict has one `<<<<<<< HEAD` line in the file.
+    local function open_markers()
+      local n = 0
+      for _, l in ipairs(btv.buf.lines(buf, 0, -1, false)) do
+        if l == "<<<<<<< HEAD" then
+          n = n + 1
+        end
+      end
+      return n
+    end
+    expect(open_markers()).to_be(5)
+    t:feed("co")
+    t:wait_for(function()
+      return t:message() == "conflict 1 resolved, 4 open" and open_markers() == 4
+    end, { tries = 300, interval = 10, message = "co said nothing" })
+    expect(file_has("||||||| merged common ancestors")).to_be(false)
+    t:feed("]c")
+    t:wait_for(function()
+      local cur = btv.win.call(btv.win.current(), btv.win.saveview).lnum
+      return cur == conflict.state().regions[2].first
+    end, { tries = 300, interval = 10, message = "]c didn't reach conflict 2" })
+    t:feed("ct")
+    t:wait_for(function()
+      return open_markers() == 3
+    end, { tries = 300, interval = 10, message = "ct wrote nothing" })
+    -- Theirs is in, with its column-0 look-alikes kept as text.
+    expect(file_has("class Point(Shape):")).to_be(true)
+    expect(file_has("========")).to_be(true)
+    expect(file_has(">>>>>>>> so they are this docstring's text, not the end of the conflict")).to_be(
+      true
+    )
+    t:feed("cu")
+    t:wait_for(function()
+      return open_markers() == 4 and t:message() == "conflict 2 is open again, 4 open"
+    end, { tries = 300, interval = 10, message = "cu didn't put the markers back" })
+    t:feed("q")
+    t:wait_for(function()
+      return conflict.state() == nil
+    end, { tries = 300, interval = 10, message = "q didn't close the view" })
+  end)
 
   btv.test.it("6: <Space>gl blames, <CR> shows the commit, q twice, :GitShow HEAD~1", function(t)
     local blame = require("bemtvi-git.blame")
