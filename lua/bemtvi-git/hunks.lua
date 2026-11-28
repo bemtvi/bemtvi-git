@@ -20,6 +20,9 @@ local status = require("bemtvi-git.status")
 
 local M = {}
 
+-- The change marks' priority: the diff view's tint priority.
+M.PRIORITY = 160
+
 -- How long a burst of edits settles before the buffer is diffed again.
 M.DEBOUNCE_MS = 100
 
@@ -208,7 +211,12 @@ function M.marks(hunks, top, bot, opts)
     if row < top or row > bot then
       return
     end
-    local m = { row, 0 }
+    -- The diff view's tint priority: above the syntax colours, whose own backgrounds
+    -- (markdown's inline code) give way to it, and below the changed characters
+    -- `:GitDiffSplit` marks over it, which keep theirs. (A line background outranks the
+    -- background of a span below it in priority; at the extmark default it outranked
+    -- those marks too and hid them.)
+    local m = { row, 0, priority = M.PRIORITY }
     if signs then
       m.sign_text = sign
       m.sign_hl_group = sign_hl

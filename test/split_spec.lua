@@ -94,6 +94,31 @@ btv.test.describe(":GitDiffSplit", function()
     expect(btv.wo[s.view:winid()].wrap).to_equal(false)
   end)
 
+  btv.test.it("marks the buffer's changed characters over its change-mark tint", function(t)
+    local _, buf = open_file(t, 5)
+    t:feed("2GccL2 new<Esc>") -- l2 -> "L2 new": changed characters on both sides
+    t:cmd("GitDiffSplit")
+    t:wait_for(split.state)
+    -- On the buffer's line 2: the change marks' tint and the changed characters.
+    local tint, text
+    t:wait_for(function()
+      tint, text = nil, nil
+      for _, m in ipairs(btv.buf.extmarks(buf, -1, 0, -1, { details = true })) do
+        local d = m[4]
+        if m[2] == 1 and d.line_hl_group == "GitChangesChangeLine" then
+          tint = d.priority
+        elseif m[2] == 1 and d.hl_group == "GitDiffAddText" then
+          text = d.priority
+        end
+      end
+      return tint ~= nil and text ~= nil
+    end)
+    -- A line background outranks the background of a span below it in priority, so the
+    -- tint has to sit under the changed characters (and over the syntax colours).
+    expect(text > tint).to_be(true)
+    expect(tint > 100).to_be(true)
+  end)
+
   btv.test.it("follows the edits as you type", function(t)
     local _, buf = open_file(t, 5)
     t:cmd("GitDiffSplit")
