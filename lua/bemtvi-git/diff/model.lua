@@ -2,20 +2,105 @@
 --
 -- `build` turns the two versions of a file and the hunks `btv.git.diff_file` found
 -- between them into every line of the file, each with its kind and its numbers in both
--- versions. Which lines show (context around each change) and how they're laid out
+-- versions, and pairs each changed line with the line it became. Which lines show (context around each change) and how they're laid out
 -- (unified, or side by side) then need nothing more from git, so changing either is
 -- instant.
 --
--- A line: `{ kind, text, old, new, spans }`. `kind` is `"normal"`, `"added"` or
+-- A line: `{ kind, text, old, new, pair, spans }`. `kind` is `"normal"`, `"added"` or
 -- `"deleted"`; `old` / `new` are its 1-based numbers in each version, 0 on the side it
--- isn't in; `spans` are the changed characters of a changed line, `{ {from, to}, … }`
--- 0-based end-exclusive bytes.
+-- isn't in; `pair` is the line on the other side it lines up with, if any; `spans` are
+-- the changed text of a changed line, `{ {from, to}, … }` 0-based end-exclusive bytes.
 
 local inline = require("bemtvi-git.diff.inline")
 
 local M = {}
 
 local CHANGED = { added = true, deleted = true }
+
+-- How alike a removed and an added line must be (`inline.similarity`) to pair by likeness
+-- and have their changed text marked. Below it a line was rewritten, not edited: its
+-- tint says so, and marks over whatever happens to match would be noise.
+M.PAIR_SIMILARITY = 0.4
+
+-- How many removed x added line comparisons a hunk may cost before its lines pair by
+-- position instead (each comparison is a token count, not an LCS).
+M.PAIR_CELL_LIMIT = 10000
+
+-- Pair a hunk's removed lines with its added ones. Lines pair by likeness, keeping their
+-- order (the most total similarity, an order-keeping match over pairs at least
+-- `PAIR_SIMILARITY` alike), so an inserted line doesn't shift every pair after it onto
+-- the wrong partner. The lines left between two matched pairs then pair by position, so
+-- a side-by-side layout still puts them on shared rows, but as `weak` pairs, which get no
+-- marks. Past `PAIR_CELL_LIMIT`, every line pairs by position, marked when alike.
+local function pair_lines(deleted, added)
+  local nd, na = #deleted, #added
+  if nd == 0 or na == 0 then
+    return
+  end
+  local toks_d, toks_a = {}, {}
+  for i, l in ipairs(deleted) do
+    toks_d[i] = inline.tokens(l.text)
+  end
+  for j, l in ipairs(added) do
+    toks_a[j] = inline.tokens(l.text)
+  end
+  local function link(d, a, weak)
+    d.pair, a.pair = a, d
+    d.weak, a.weak = weak or nil, weak or nil
+  end
+  if nd * na > M.PAIR_CELL_LIMIT then
+    for i = 1, math.min(nd, na) do
+      link(deleted[i], added[i], inline.similarity(toks_d[i], toks_a[i]) < M.PAIR_SIMILARITY)
+    end
+    return
+  end
+  -- score[i][j]: the best total similarity pairing deleted[1..i] with added[1..j].
+  local w = na + 1
+  local score, sim = {}, {}
+  for k = 1, (nd + 1) * w do
+    score[k] = 0
+  end
+  for i = 1, nd do
+    for j = 1, na do
+      local s = inline.similarity(toks_d[i], toks_a[j])
+      sim[(i - 1) * na + j] = s
+      local best = math.max(score[(i - 1) * w + j + 1], score[i * w + j])
+      if s >= M.PAIR_SIMILARITY then
+        best = math.max(best, score[(i - 1) * w + j] + s)
+      end
+      score[i * w + j + 1] = best
+    end
+  end
+  -- Walk back to the matched pairs.
+  local matched = {}
+  local i, j = nd, na
+  while i > 0 and j > 0 do
+    local here = score[i * w + j + 1]
+    local s = sim[(i - 1) * na + j]
+    if s >= M.PAIR_SIMILARITY and here == score[(i - 1) * w + j] + s then
+      table.insert(matched, 1, { i, j })
+      i, j = i - 1, j - 1
+    elseif here == score[(i - 1) * w + j + 1] then
+      i = i - 1
+    else
+      j = j - 1
+    end
+  end
+  -- The matched pairs, and the leftovers between them paired by position, weakly.
+  local di, aj = 1, 1
+  local function leftovers(to_i, to_j)
+    while di < to_i and aj < to_j do
+      link(deleted[di], added[aj], true)
+      di, aj = di + 1, aj + 1
+    end
+  end
+  for _, m in ipairs(matched) do
+    leftovers(m[1], m[2])
+    link(deleted[m[1]], added[m[2]], false)
+    di, aj = m[1] + 1, m[2] + 1
+  end
+  leftovers(nd + 1, na + 1)
+end
 
 -- A file's text as lines: CRLF shows no `^M`, and an ending newline is no line of its own.
 function M.lines_of(text)
@@ -59,10 +144,13 @@ function M.build(old, new, hunks)
       added[#added + 1] = line
       out[#out + 1] = line
     end
-    for i = 1, math.min(#deleted, #added) do
-      local spans = inline.inline(deleted[i].text, added[i].text)
-      deleted[i].spans = spans.a
-      added[i].spans = spans.b
+    pair_lines(deleted, added)
+    for _, d in ipairs(deleted) do
+      if d.pair and not d.weak then
+        local spans = inline.inline(d.text, d.pair.text)
+        d.spans = spans.a
+        d.pair.spans = spans.b
+      end
     end
     o, n = o0 + h.old_count, n0 + h.new_count
   end
@@ -109,14 +197,30 @@ function M.unified(visible)
 end
 
 -- Two panes of the same length: unchanged lines side by side, and in a run of changes each
--- deleted line beside an added one, with `{ filler = true }` where one side has fewer.
+-- deleted line beside the added line it pairs with, with `{ filler = true }` opposite a
+-- line with no partner. Pairs keep their order, so the run is walked once.
 function M.side_by_side(visible)
   local left, right = {}, {}
   local deleted, added = {}, {}
   local function flush()
-    for i = 1, math.max(#deleted, #added) do
-      left[#left + 1] = deleted[i] or { filler = true }
-      right[#right + 1] = added[i] or { filler = true }
+    local i, j = 1, 1
+    while i <= #deleted or j <= #added do
+      local d, a = deleted[i], added[j]
+      if d and a and d.pair == a then
+        left[#left + 1], right[#right + 1] = d, a
+        i, j = i + 1, j + 1
+      elseif d and (not d.pair or not a) then
+        left[#left + 1], right[#right + 1] = d, { filler = true }
+        i = i + 1
+      elseif a and (not a.pair or not d) then
+        left[#left + 1], right[#right + 1] = { filler = true }, a
+        j = j + 1
+      else
+        -- Both have partners, not each other (a pair the context cut apart): one side
+        -- at a time keeps the walk moving.
+        left[#left + 1], right[#right + 1] = d, { filler = true }
+        i = i + 1
+      end
     end
     deleted, added = {}, {}
   end

@@ -1,7 +1,20 @@
--- bemtvi-git.diff.inline — which characters of a changed line changed: a character LCS
--- of the old and new line, bounded so a minified or generated line can't freeze the
--- editor. From bemtvi-diff, the one part of it bemtvi-git keeps: git diffs the lines,
--- and this marks the characters within a pair of them.
+-- bemtvi-git.diff.inline — what changed within a pair of lines, and how alike two lines
+-- are. git diffs the lines; this marks the words (and, within a word, the characters)
+-- that changed between a removed line and the added line it pairs with.
+--
+-- `inline` diffs TOKENS, not characters: words, whitespace runs and single punctuation
+-- characters. A character LCS maximises matched characters whatever they belong to, so
+-- `return count` -> `result total` kept a stray `r`, `e`, `t` and marked confetti; with
+-- tokens, a changed word is marked whole. Then:
+--
+--   - a word replaced by one word much like it (`count` -> `counts`) is refined to the
+--     characters that differ, with the character LCS (`char_inline`);
+--   - two marks with only a space or one punctuation character between them become one.
+--
+-- `similarity` says how alike two lines are (their shared tokens), so the model pairs a
+-- removed line with the added line it resembles, and marks nothing on a rewritten one.
+-- Every LCS is bounded by `INLINE_CELL_LIMIT`, so a minified or generated line can't
+-- freeze the editor: past it, the whole differing middle is one change.
 
 local M = {}
 
@@ -138,7 +151,7 @@ end
 -- It runs once per changed pair of lines. (Exposed on M so a test can lower it.)
 M.INLINE_CELL_LIMIT = 250000
 
--- inline(a_line, b_line) → the changed character spans within a `change` row, as
+-- char_inline(a_line, b_line) → the changed character spans between two strings, as
 -- { a = {{from,to}...}, b = {{from,to}...} } half-open 0-based BYTE ranges, ready to drop
 -- into highlight extmarks (col / end_col). A character-level LCS of the two lines: the
 -- characters NOT on the common subsequence are the edits — deletions land on the `a`
@@ -148,7 +161,7 @@ M.INLINE_CELL_LIMIT = 250000
 -- the trim can't change the answer — trimmed characters are equal, so the LCS would have
 -- matched them anyway), and a middle still over `INLINE_CELL_LIMIT` cells degrades to
 -- "the whole middle changed" instead of allocating the table.
-function M.inline(a_line, b_line)
+local function char_inline(a_line, b_line)
   a_line, b_line = a_line or "", b_line or ""
   if a_line == b_line then
     return { a = {}, b = {} } -- nothing to split into characters
@@ -185,6 +198,213 @@ function M.inline(a_line, b_line)
     end
   end
   return { a = coalesce(changed_a, sa, la), b = coalesce(changed_b, sb, lb) }
+end
+
+-- The share of characters two strings have in common, by the character LCS: `2 * lcs /
+-- (#a + #b)`, 1 for equal strings. Measured in characters, not bytes.
+local function char_similarity(a, b)
+  local ca = chars_of(a, char_starts(a))
+  local cb = chars_of(b, char_starts(b))
+  if #ca + #cb == 0 then
+    return 1
+  end
+  if #ca * #cb > M.INLINE_CELL_LIMIT then
+    return 0
+  end
+  local same = 0
+  for _, op in ipairs(lcs_ops(ca, cb)) do
+    if op.op == "same" then
+      same = same + 1
+    end
+  end
+  return 2 * same / (#ca + #cb)
+end
+
+-- How alike two words must be, by `char_similarity`, for a replaced word to be marked
+-- character by character rather than whole. `count` -> `counts` is 0.91; `return` ->
+-- `result` (0.5) and `count` -> `total` (0.4) are different words, marked whole.
+M.REFINE_SIMILARITY = 0.6
+
+-- `tokens(line)` -> the line's tokens in order, each `{ text, s, e, kind }`: `s`/`e` its
+-- 0-based, end-exclusive byte range, `kind` one of `"word"` (letters, digits, `_`, and
+-- any non-ASCII character, so accented and CJK text stays in words), `"space"` (a run of
+-- whitespace) or `"punct"` (one other character).
+function M.tokens(line)
+  local out = {}
+  local i, n = 1, #line
+  while i <= n do
+    local c = line:byte(i)
+    local j, kind = i, nil
+    if c == 32 or c == 9 or c == 13 or c == 10 or c == 12 or c == 11 then
+      kind = "space"
+      while j <= n and line:sub(j, j):match("%s") do
+        j = j + 1
+      end
+    elseif c >= 128 or line:sub(i, i):match("[%w_]") then
+      kind = "word"
+      while j <= n do
+        local b = line:byte(j)
+        if b >= 128 or line:sub(j, j):match("[%w_]") then
+          j = j + 1
+        else
+          break
+        end
+      end
+    else
+      kind = "punct"
+      j = i + 1
+    end
+    out[#out + 1] = { text = line:sub(i, j - 1), s = i - 1, e = j - 1, kind = kind }
+    i = j
+  end
+  return out
+end
+
+-- `similarity(a, b)` -> how alike two lines are, from 0 to 1: the share of their
+-- non-space tokens they have in common, counted with repeats (`2 * shared / (#a + #b)`).
+-- Two blank lines are alike (1). Cheap: a count, no LCS, so a hunk can compare every
+-- removed line with every added one. `a` and `b` are lines, or `tokens` of them.
+function M.similarity(a, b)
+  local ta = type(a) == "string" and M.tokens(a) or a
+  local tb = type(b) == "string" and M.tokens(b) or b
+  local bag, na, nb = {}, 0, 0
+  for _, t in ipairs(ta) do
+    if t.kind ~= "space" then
+      bag[t.text] = (bag[t.text] or 0) + 1
+      na = na + 1
+    end
+  end
+  local shared = 0
+  for _, t in ipairs(tb) do
+    if t.kind ~= "space" then
+      nb = nb + 1
+      local left = bag[t.text]
+      if left and left > 0 then
+        bag[t.text] = left - 1
+        shared = shared + 1
+      end
+    end
+  end
+  if na + nb == 0 then
+    return 1
+  end
+  return 2 * shared / (na + nb)
+end
+
+-- Join spans with only a space or one punctuation character between them, so a phrase
+-- that changed reads as one mark rather than a word at a time.
+local function merge_gaps(spans, line)
+  local out = {}
+  for _, sp in ipairs(spans) do
+    local last = out[#out]
+    if last then
+      local gap = line:sub(last[2] + 1, sp[1])
+      if gap == "" or (#gap == 1 and gap:match("[%s%p]")) then
+        last[2] = sp[2]
+      else
+        out[#out + 1] = { sp[1], sp[2] }
+      end
+    else
+      out[#out + 1] = { sp[1], sp[2] }
+    end
+  end
+  return out
+end
+
+-- inline(a_line, b_line) → the changed spans within a pair of lines, as `{ a = {{from,
+-- to}...}, b = {{from,to}...} }` half-open 0-based byte ranges for highlight extmarks:
+-- removed text on the `a` side, added text on the `b` side. A token LCS of the two
+-- lines (see the header): changed words whole, a word replaced by a near twin refined to
+-- its characters, and marks a space or one punctuation character apart joined. The
+-- shared leading/trailing tokens are trimmed first, and a middle over
+-- `INLINE_CELL_LIMIT` cells is one change.
+function M.inline(a_line, b_line)
+  a_line, b_line = a_line or "", b_line or ""
+  if a_line == b_line then
+    return { a = {}, b = {} }
+  end
+  local ta, tb = M.tokens(a_line), M.tokens(b_line)
+  local xa, xb = {}, {}
+  for i, t in ipairs(ta) do
+    xa[i] = t.text
+  end
+  for j, t in ipairs(tb) do
+    xb[j] = t.text
+  end
+  local p = common_prefix(xa, xb)
+  local sfx = common_suffix(xa, xb, p)
+  local na, nb = #xa - sfx, #xb - sfx
+  local sa, sb = {}, {}
+  -- The whole token `t`, or its character spans from a refinement.
+  local function whole(spans, t)
+    spans[#spans + 1] = { t.s, t.e }
+  end
+  -- One run of removed tokens beside one of added ones.
+  local function change(dels, adds)
+    local a1, b1 = ta[dels[1]], tb[adds[1]]
+    if
+      #dels == 1
+      and #adds == 1
+      and a1.kind == "word"
+      and b1.kind == "word"
+      and char_similarity(a1.text, b1.text) > M.REFINE_SIMILARITY
+    then
+      local inner = char_inline(a1.text, b1.text)
+      for _, sp in ipairs(inner.a) do
+        sa[#sa + 1] = { a1.s + sp[1], a1.s + sp[2] }
+      end
+      for _, sp in ipairs(inner.b) do
+        sb[#sb + 1] = { b1.s + sp[1], b1.s + sp[2] }
+      end
+      return
+    end
+    for _, i in ipairs(dels) do
+      whole(sa, ta[i])
+    end
+    for _, j in ipairs(adds) do
+      whole(sb, tb[j])
+    end
+  end
+  if (na - p) * (nb - p) > M.INLINE_CELL_LIMIT then
+    if na > p then
+      sa[1] = { ta[p + 1].s, ta[na].e }
+    end
+    if nb > p then
+      sb[1] = { tb[p + 1].s, tb[nb].e }
+    end
+  else
+    local mid_a, mid_b = {}, {}
+    for i = p + 1, na do
+      mid_a[#mid_a + 1] = xa[i]
+    end
+    for j = p + 1, nb do
+      mid_b[#mid_b + 1] = xb[j]
+    end
+    local dels, adds = {}, {}
+    local function flush()
+      if #dels > 0 or #adds > 0 then
+        change(dels, adds)
+        dels, adds = {}, {}
+      end
+    end
+    for _, op in ipairs(lcs_ops(mid_a, mid_b)) do
+      if op.op == "same" then
+        flush()
+      elseif op.op == "del" then
+        dels[#dels + 1] = op.a + p
+      else
+        adds[#adds + 1] = op.b + p
+      end
+    end
+    flush()
+  end
+  table.sort(sa, function(x, y)
+    return x[1] < y[1]
+  end)
+  table.sort(sb, function(x, y)
+    return x[1] < y[1]
+  end)
+  return { a = merge_gaps(sa, a_line), b = merge_gaps(sb, b_line) }
 end
 
 return M

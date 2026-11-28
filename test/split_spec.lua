@@ -96,7 +96,7 @@ btv.test.describe(":GitDiffSplit", function()
 
   btv.test.it("marks the buffer's changed characters over its change-mark tint", function(t)
     local _, buf = open_file(t, 5)
-    t:feed("2GccL2 new<Esc>") -- l2 -> "L2 new": changed characters on both sides
+    t:feed("2GA new<Esc>") -- l2 -> "l2 new": added text to mark on the buffer side
     t:cmd("GitDiffSplit")
     t:wait_for(split.state)
     -- On the buffer's line 2: the change marks' tint and the changed characters.

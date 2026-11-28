@@ -99,12 +99,74 @@ btv.test.describe("diff model", function()
     expect(model.row_of(panes[1], 0, 5)).to_equal(7)
   end)
 
-  btv.test.it("bounds the character diff of huge lines", function()
+  btv.test.it("bounds the diff of huge lines", function()
     local was = inline.INLINE_CELL_LIMIT
     inline.INLINE_CELL_LIMIT = 4
-    local spans = inline.inline("aXYZb", "aQRSb")
+    local spans = inline.inline("a x y z b", "a q r s b")
     inline.INLINE_CELL_LIMIT = was
-    expect(spans.a).to_equal({ { 1, 4 } })
-    expect(spans.b).to_equal({ { 1, 4 } })
+    -- Past the cap the whole differing middle is one change.
+    expect(spans.a).to_equal({ { 2, 7 } })
+    expect(spans.b).to_equal({ { 2, 7 } })
+  end)
+
+  btv.test.it("marks changed words whole, not stray matching letters", function()
+    -- A character LCS kept `r`, `e`, `t` of `return` inside `result`.
+    local spans = inline.inline("  return count", "  result total")
+    expect(spans.a).to_equal({ { 2, 14 } })
+    expect(spans.b).to_equal({ { 2, 14 } })
+  end)
+
+  btv.test.it("refines a word replaced by a near twin to its characters", function()
+    local spans = inline.inline("local count = 1", "local counts = 1")
+    expect(spans.a).to_equal({})
+    expect(spans.b).to_equal({ { 11, 12 } })
+    -- Different words are marked whole.
+    spans = inline.inline("x = count", "x = total")
+    expect(spans.a).to_equal({ { 4, 9 } })
+  end)
+
+  btv.test.it("joins marks with only a space or one punctuation character between", function()
+    local spans = inline.inline("call(a, b)", "call(x, y)")
+    -- `a` and `b` changed with `, ` (two characters) between: two marks.
+    expect(spans.a).to_equal({ { 5, 6 }, { 8, 9 } })
+    spans = inline.inline("one two three", "ONE TWO three")
+    -- `ONE` and `TWO` with one space between: one mark.
+    expect(spans.b).to_equal({ { 0, 7 } })
+    -- Far apart, they stay apart.
+    spans = inline.inline("foo bar baz", "FOO bar BAZ")
+    expect(spans.b).to_equal({ { 0, 3 }, { 8, 11 } })
+  end)
+
+  btv.test.it("keeps non-ASCII words whole", function()
+    local spans = inline.inline("olá mundo", "olá gente")
+    expect(spans.b).to_equal({ { 5, 10 } })
+  end)
+
+  btv.test.it("pairs lines by likeness, so an inserted line doesn't shift the pairs", function()
+    local old = { "alpha one", "beta two" }
+    local new = { "a brand new line", "alpha one!", "beta two!" }
+    local lines = model.build(old, new, { h(1, 2, 1, 3) })
+    local panes = model.side_by_side(model.visible(lines, nil))
+    expect(shape(panes[1])).to_equal({ "filler", "d1,0:alpha one", "d2,0:beta two" })
+    expect(shape(panes[2])).to_equal({
+      "a0,1:a brand new line",
+      "a0,2:alpha one!",
+      "a0,3:beta two!",
+    })
+    -- Each pair marks only its `!`; the inserted line, paired with nothing, has no marks.
+    expect(lines[4].spans).to_equal({ { 9, 10 } })
+    expect(lines[3].spans).to_equal(nil)
+  end)
+
+  btv.test.it("marks nothing on a rewritten line, but keeps it beside its old one", function()
+    local lines = model.build(
+      { "completely different" },
+      { "nothing alike here" },
+      { h(1, 1, 1, 1) }
+    )
+    expect(lines[1].spans).to_equal(nil)
+    expect(lines[2].spans).to_equal(nil)
+    local panes = model.side_by_side(model.visible(lines, nil))
+    expect(#panes[1]).to_equal(1)
   end)
 end)
