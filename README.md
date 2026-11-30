@@ -5,6 +5,8 @@ you choose, per workspace if you like.
 
 - **`:GitChanges`** — a picker of every changed file: tracked changes first, then untracked files,
   newest first.
+- **`:GitDiffAll`** — every changed file's diff in one view in the right dock, as `git diff` prints
+  it; `<CR>` opens the file at that line in the editor beside it.
 - **`:GitDiff`** — a file's diff against the base in its own tab, unified or side by side, with
   collapsed context, the changed characters marked, and syntax colours for both versions.
 - **`:GitDiffSplit`** — edit the buffer with the file at the base beside it, lined up row for

@@ -56,6 +56,12 @@ function M.defaults()
     GitBlameDate = { fg = p.muted },
     GitBlameActive = { bg = btv.hl.blend(p.fg, p.bg, 0.08) },
     GitConflictMarker = { fg = p.orange, bg = btv.hl.blend(p.orange, p.bg, 0.12), italic = true },
+    -- The all-files diff view: its heading, each file's heading, each hunk's `@@` line, and
+    -- the notes standing in for a diff (binary files, a cut-off file).
+    GitDiffAllTitle = { fg = p.fg, bold = true },
+    GitDiffAllFile = { fg = p.fg, bold = true },
+    GitDiffAllHunk = { fg = p.cyan },
+    GitDiffAllNote = { fg = p.muted, italic = true },
   }
 end
 

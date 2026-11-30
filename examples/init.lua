@@ -13,6 +13,9 @@
 --      type `jx`              see: a blue `~` and a blue line on the next one (changed)
 --      type `jjdd`            see: a red `-` on the line below the removed one (a removal
 --                             right next to a change is part of that change instead)
+--      type `gg]c`            see: the cursor on the `-` line, `change 2/2` below (the added
+--                             and changed lines at the top are one change); `[c` goes back
+--                             to it
 --    Nothing is saved; the marks diff what is in the buffer.
 --
 -- 2. The changed files.
@@ -39,6 +42,14 @@
 --                             on the right, lined up, a `╌` filler opposite your added line
 --      type `ggOmore<Esc>`    see: the base follows: another filler at its top
 --      type `<Space>gs`       see: the base closes; your edits are still in the buffer
+--
+-- 4c. Every change at once.
+--      type `<Space>ga`       see: the right dock opens with every changed file's diff, as
+--                             `git diff` prints it: README.md's heading, its `@@` hunk with
+--                             your edits from step 1 (unsaved, too)
+--      type `]c` then `<CR>`  see: README.md, in the editor area, at that hunk's first line;
+--                             the view stays open on the right
+--      type `<Space>ga`, `q`  see: back in the view, then it closes
 --
 -- 5. Merge conflicts, on a sample left mid-merge (examples/conflict.py: five conflicts,
 --    one diff3-style, empty sides, two a line apart, marker look-alikes).
@@ -82,6 +93,9 @@ end, { desc = "bemtvi-git: changed files" })
 btv.keymap.set("n", "<leader>gd", function()
   btv.cmd("GitDiff")
 end, { desc = "bemtvi-git: this file's diff" })
+btv.keymap.set("n", "<leader>ga", function()
+  btv.cmd("GitDiffAll")
+end, { desc = "bemtvi-git: every changed file's diff" })
 btv.keymap.set("n", "<leader>gs", function()
   btv.cmd("GitDiffSplit")
 end, { desc = "bemtvi-git: edit beside the base" })

@@ -41,6 +41,7 @@ local picker = require("bemtvi-git.picker")
 local hunks = require("bemtvi-git.hunks")
 local diff = require("bemtvi-git.diff")
 local split = require("bemtvi-git.split")
+local diffall = require("bemtvi-git.diffall")
 
 local M = {}
 
@@ -51,6 +52,7 @@ local OPTS = {
   change_lines = "boolean",
   untracked_changes = "boolean",
   change_keys = "boolean",
+  diff_all_place = "string",
   diff_layout = "string",
   diff_context = "number",
 }
@@ -96,6 +98,7 @@ local function base_changed()
   hunks.refresh_all()
   diff.base_changed()
   split.base_changed()
+  diffall.base_changed()
 end
 
 -- `setup(opts)`: install the options, the picker and `:GitChanges`. Idempotent.
@@ -107,6 +110,7 @@ end
 -- opts.change_lines   default for git.change_lines   (default true)
 -- opts.untracked_changes  default for git.untracked_changes  (default true)
 -- opts.change_keys    map ]c / [c to the next / previous change (default true)
+-- opts.diff_all_place default for git.diff_all_place (default "right")
 -- opts.diff_layout    default for git.diff_layout    (default "unified")
 -- opts.diff_context   default for git.diff_context   (default 3)
 -- ```
@@ -181,6 +185,11 @@ function M.setup(opts)
     default = opts.diff_layout or "unified",
     desc = "how a diff opens: unified or side_by_side",
   })
+  btv.option.define("git.diff_all_place", {
+    type = "string",
+    default = opts.diff_all_place or "right",
+    desc = "where :GitDiffAll opens: right, left, top, bottom or tab",
+  })
   btv.option.define("git.diff_context", {
     type = "number",
     default = opts.diff_context or 3,
@@ -193,6 +202,11 @@ function M.setup(opts)
   btv.command("GitChanges", function()
     picker.open()
   end, { desc = "Pick a file changed against the git diff base" })
+  btv.command("GitDiffAll", function()
+    diffall.open():catch(function(e)
+      btv.notify(message(e), btv.log.levels.ERROR)
+    end)
+  end, { desc = "Every changed file's diff in one view, as git diff prints it" })
   btv.command("GitNextChange", function()
     hunks.go("next")
   end, { desc = "Go to the next changed line against the git diff base" })

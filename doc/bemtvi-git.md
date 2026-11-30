@@ -3,7 +3,9 @@ panvimdoc — run `scripts/gen-vimdoc.sh` after editing. -->
 
 Git integration for bemtvi. Its features compare against one diff base you choose.
 
-`:GitDiff` shows a file's diff against that base in its own tab, unified or side by side,
+`:GitDiffAll` shows every changed file's diff in one view in the right dock, as `git diff` prints
+it, and opens the file at the line under the cursor in the editor. `:GitDiff` shows a file's diff
+against that base in its own tab, unified or side by side,
 `:GitDiffSplit` puts the base beside the buffer you're editing, lined up, and
 `:GitConflict` lays a conflicted file's two sides over the result to choose from. `:GitBlame`
 shows who last changed each line, and `:GitShow` a file as any revision has it.
@@ -24,11 +26,14 @@ branch under review can compare against `origin/main` while every other session 
 
 ```
 :GitChanges              Pick a file changed against the diff base.
+:GitDiffAll              Show every changed file's diff in one view, in the right dock.
 :GitDiff [file]          Show a file's diff against the diff base (default: this buffer's).
 :GitDiffSplit            Edit this buffer with the file at the diff base beside it (again: close).
 :GitConflict             Resolve this buffer's merge conflicts, side by side.
 :GitBlame [file]         Blame a file (default: this buffer's): who last changed each line.
 :GitShow [rev[:path]]    Show a file as a revision has it, read-only.
+:GitNextChange           Go to the next change in this buffer (also ]c).
+:GitPrevChange           Go to the previous change in this buffer (also [c).
 ```
 
 Each row leads with the two porcelain status letters (`git status --short` spells them the same
@@ -106,6 +111,61 @@ lines keep it. The change marks in a buffer and the conflict view's sides do the
 diff opens; the keys change only the diff on screen. A diff that compares against the diff base
 opens again against the new base when `git.base` or `git.merge_base` changes. `:GitDiff` with no
 argument in a diff pane diffs the same file again.
+
+# All changes in one view
+
+`:GitDiffAll` lists every changed file's diff in one read-only view, the way `git diff` prints it
+in a terminal, against the diff base. It opens in the right dock, so the file you open from it
+lands in the editor area beside it and the view stays put:
+
+```
+3 changed files against HEAD   +3 -2
+
+M src/app.rs   +2 -1
+@@ -1,3 +1,4 @@
+ fn main() {
+-    println!("old");
++    println!("new");
+ }
++// a new last line
+
+A src/new.rs   +1 -0
+@@ -0,0 +1 @@
++pub fn new() {}
+
+D old.rs   +0 -1
+@@ -1 +0,0 @@
+-gone
+```
+
+Each file is headed by a letter for its kind of change (`M` modified, `A` added, `D` deleted, `R`
+renamed, `U` conflicted, `?` untracked, coloured as in the picker), its path and its line counts,
+then its hunks with `git.diff_context` lines of context, hunks closer than twice that merged into
+one, as `git diff` does. The files are the picker's, in its order; untracked files are left out
+with `git.untracked_changes` off. A file's text is its buffer's when one is loaded, unsaved
+edits included, so a file changed only in its buffer is listed too.
+
+Keys in the view:
+
+```
+<CR>        open the file at the line under the cursor, in the editor area
+            (a removed line opens the line now in its place; a heading, the first change)
+]c  [c      next / previous hunk
+]f  [f      next / previous file
+d           the file under the cursor in its own diff tab (:GitDiff)
+R           read the changes again
+q           close the view
+```
+
+The view follows: an edit re-reads that buffer's file, adding it when it has just become changed
+and dropping it when it no longer is, and a write, a base change or the editor getting the focus
+back reads every file again. A file's diff is cut at 2000 lines and the rest are summed up in a note
+(`d` shows the whole of it), as is any file past 20000 lines of view; past 300 changed files the
+rest are counted, and `:GitChanges` lists them.
+
+`git.diff_all_place` decides where it opens: `"right"` (the default), `"left"`, `"top"` or
+`"bottom"` for a dock, or `"tab"` for a tab of its own. `:GitDiffAll` while it is open reads the
+changes again and focuses it.
 
 # Editing beside the base
 
@@ -309,6 +369,7 @@ require("bemtvi-git").setup({
   change_lines = true,    -- default for git.change_lines
   untracked_changes = true, -- default for git.untracked_changes
   change_keys = true,     -- map ]c / [c to the next / previous change
+  diff_all_place = "right", -- default for git.diff_all_place
   diff_layout = "unified",  -- default for git.diff_layout ("unified" or "side_by_side")
   diff_context = 3,       -- default for git.diff_context
 })
@@ -354,6 +415,10 @@ GitBlameHash          blame: a commit's short hash in the gutter
 GitBlameAuthor        blame: the author's name in the gutter
 GitBlameDate          blame: the date in the gutter
 GitBlameActive        blame: the lines of the commit under the cursor
+GitDiffAllTitle       all-changes view: its heading line
+GitDiffAllFile        all-changes view: a file's heading
+GitDiffAllHunk        all-changes view: a hunk's `@@` line
+GitDiffAllNote        all-changes view: a note standing in for a diff (binary, cut short)
 ```
 
 The diff view's gutter signs use `GitChangesAddSign` and `GitChangesDeleteSign`.

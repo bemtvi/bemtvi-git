@@ -18,6 +18,7 @@ btv.test.describe("examples/init.lua", function()
   -- buffer only, which goes, so later spec files don't see it on screen.
   btv.test.after_each(function(t)
     require("bemtvi-git.conflict").close()
+    require("bemtvi-git.diffall").close()
     local sample = btv.utils.joinpath(root, "examples", "conflict.py")
     for _, b in ipairs(btv.buf.list()) do
       if btv.buf.name(b) == sample then
@@ -45,6 +46,46 @@ btv.test.describe("examples/init.lua", function()
     t:wait_for(function()
       return sign(t, 4) == "-"
     end, { tries = 300, interval = 10, message = "no removed mark" })
+    t:feed("gg]c")
+    expect(t:cursor()[1]).to_be(4)
+    expect(t:message()).to_equal("change 2/2")
+    t:feed("[c")
+    expect(t:cursor()[1]).to_be(1)
+  end)
+
+  btv.test.it("4c: <Space>ga shows every change in the right dock; ]c, <CR> and q", function(t)
+    local diffall = require("bemtvi-git.diffall")
+    local dir = S.repo()
+    local path = S.write(dir, "README.md", "one\ntwo\nthree\nfour\n")
+    S.git(dir, "add", "README.md")
+    S.git(dir, "commit", "-q", "-m", "readme")
+    t:cmd("edit " .. path)
+    t:feed("ggOhello<Esc>jx")
+    t:feed("<Space>ga")
+    local win
+    t:wait_for(function()
+      local s = diffall.state()
+      win = s and s.view:winid()
+      return win and btv.win.current() == win and #s.rows > 3
+    end, { tries = 300, interval = 10, message = "the view never opened" })
+    expect(btv.buf.lines(diffall.state().view:bufnr(), 2, 4, false)).to_equal({
+      "M README.md   +2 -1",
+      "@@ -1,4 +1,5 @@",
+    })
+    t:feed("gg]c<CR>")
+    t:wait_for(function()
+      return btv.buf.current() ~= diffall.state().view:bufnr() and t:cursor()[1] == 1
+    end, { tries = 300, interval = 10, message = "README.md never opened at the hunk" })
+    expect(btv.buf.name(btv.buf.current())).to_equal(path)
+    expect(diffall.state().view:winid()).to_be(win)
+    t:feed("<Space>ga")
+    t:wait_for(function()
+      return btv.win.current() == win
+    end)
+    t:feed("q")
+    t:wait_for(function()
+      return diffall.state() == nil
+    end)
   end)
 
   btv.test.it("2 and 3: <Space>gc lists the change, <Space>gb / gB move the base", function(t)
