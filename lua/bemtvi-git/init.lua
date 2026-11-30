@@ -58,6 +58,11 @@ local installed = false
 -- A command's failure, already said by the function it ran: handled, so the promise
 -- doesn't also report it as an unhandled rejection.
 local function said() end
+
+-- A failure's text: `btv.git` and `btv.wait_for` reject with a `{ message }` table.
+local function message(e)
+  return type(e) == "table" and (e.message or e.code) or tostring(e)
+end
 local configured = false
 
 -- The base moved: the change marks and an open diff follow it.
@@ -167,7 +172,7 @@ function M.setup(opts)
   end, { nargs = "?", complete = "file", desc = "Diff a file against the git diff base" })
   btv.command("GitDiffSplit", function()
     split.toggle():catch(function(e)
-      btv.notify(tostring(e), btv.log.levels.ERROR)
+      btv.notify(message(e), btv.log.levels.ERROR)
     end)
   end, { desc = "Edit this buffer beside the file at the git diff base, lined up" })
   btv.command("GitConflict", function()
@@ -193,8 +198,7 @@ function M.setup(opts)
         btv.await(show.open(spec))
       end)()
       :catch(function(e)
-        local msg = type(e) == "table" and (e.message or e.code) or tostring(e)
-        btv.notify(msg, btv.log.levels.ERROR)
+        btv.notify(message(e), btv.log.levels.ERROR)
       end)
   end, { nargs = "?", desc = "Show a file as a revision has it: [rev[:path]]" })
 
@@ -223,7 +227,7 @@ end
 -- `bemtvi-git.diff`'s `open` for `spec`; failures are also said with `btv.notify`.
 function M.diff(spec)
   return diff.open(spec):catch(function(e)
-    btv.notify(tostring(e), btv.log.levels.ERROR)
+    btv.notify(message(e), btv.log.levels.ERROR)
     error(e, 0)
   end)
 end
@@ -232,7 +236,7 @@ end
 -- current one), what `:GitConflict` runs. Failures are also said with `btv.notify`.
 function M.conflict(buf)
   return require("bemtvi-git.conflict").open(buf):catch(function(e)
-    btv.notify(tostring(e), btv.log.levels.ERROR)
+    btv.notify(message(e), btv.log.levels.ERROR)
     error(e, 0)
   end)
 end
@@ -241,7 +245,7 @@ end
 -- tab, what `:GitBlame` runs. Failures are also said with `btv.notify`.
 function M.blame(spec)
   return require("bemtvi-git.blame").open(spec):catch(function(e)
-    btv.notify(tostring(e), btv.log.levels.ERROR)
+    btv.notify(message(e), btv.log.levels.ERROR)
     error(e, 0)
   end)
 end

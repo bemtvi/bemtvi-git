@@ -65,19 +65,54 @@ local function confirm(item, mode, layer)
   btv.picker.edit(item, mode, layer)
 end
 
--- A conflicted file opens, then its conflict view.
+-- A rejection's text: `btv.git` and `btv.wait_for` reject with a `{ message }` table.
+local function said(e)
+  return type(e) == "table" and (e.message or e.code) or tostring(e)
+end
+
+-- Whether a buffer holds `path` already.
+local function loaded(path)
+  for _, b in ipairs(btv.buf.list()) do
+    local name = btv.buf.name(b)
+    if name and name ~= "" and btv.utils.normalize(name) == path then
+      return true
+    end
+  end
+  return false
+end
+
+-- A conflicted file opens, then its conflict view. A file not open yet is read after
+-- its buffer is named (over a daemon, when the bytes land), so the view waits for the
+-- read: the buffer's `BufReadPost`.
 local function resolve(item, layer)
+  local path = btv.utils.normalize(item.path)
+  local read = loaded(path)
+  local sub = not read
+    and btv.on("BufReadPost", {}, function(a)
+      if a.buf and btv.utils.normalize(btv.buf.name(a.buf) or "") == path then
+        read = true
+      end
+    end)
   btv.picker.edit(item, "current", layer)
   btv
     .wait_for(function()
       local name = btv.buf.name(btv.buf.current())
-      return name and btv.utils.normalize(name) == btv.utils.normalize(item.path)
-    end, { tries = 400, interval = 5, message = PREFIX .. "the file never opened: " .. item.rel })
+      return read and name and btv.utils.normalize(name) == path
+    end, {
+      tries = 1000,
+      interval = 10,
+      message = PREFIX .. "the file never opened: " .. item.rel,
+    })
     :next(function()
       return require("bemtvi-git.conflict").open(btv.buf.current())
     end)
     :catch(function(e)
-      btv.notify(tostring(e), btv.log.levels.ERROR)
+      btv.notify(said(e), btv.log.levels.ERROR)
+    end)
+    :finally(function()
+      if sub then
+        btv.off(sub)
+      end
     end)
 end
 
@@ -100,7 +135,7 @@ local function alt(item, layer)
     return
   end
   require("bemtvi-git.diff").open({ file = item.path }):catch(function(e)
-    btv.notify(tostring(e), btv.log.levels.ERROR)
+    btv.notify(said(e), btv.log.levels.ERROR)
   end)
 end
 

@@ -391,10 +391,10 @@ btv.test.describe(":GitDiff", function()
       t:cmd("GitDiff")
       expect_pane(t, 1, { "⋯ 12 unchanged lines" })
       btv.await(btv.buf.set_lines(buf, 0, 0, false, { "A" }))
-      delay(150)
+      delay(30)
       diff.refresh()
       btv.await(btv.buf.set_lines(buf, 0, 0, false, { "B" }))
-      delay(500)
+      delay(150)
       local done = false
       diff.refresh():next(function()
         done = true
@@ -416,8 +416,11 @@ btv.test.describe(":GitDiff", function()
     local ok, err = pcall(function()
       local dir = open_repo_file(t)
       local other = S.write(dir, "g.txt", "g1\n")
-      delay(400)
-      diff.open({ file = btv.utils.joinpath(dir, "f.txt") })
+      delay(150)
+      local older = false
+      diff.open({ file = btv.utils.joinpath(dir, "f.txt") }):next(function()
+        older = true
+      end)
       local done = false
       diff.open({ file = other }):next(function()
         done = true
@@ -426,14 +429,39 @@ btv.test.describe(":GitDiff", function()
         return done
       end, { tries = 200, interval = 10 })
       -- The older open resolves after the newer one, and must not replace it.
-      local wait = false
-      btv.timer(function()
-        wait = true
-      end, 600)
       t:wait_for(function()
-        return wait
+        return older
       end, { tries = 200, interval = 10 })
       expect(diff.state().title:match("^g%.txt") ~= nil).to_equal(true)
+    end)
+    restore()
+    if not ok then
+      error(err, 0)
+    end
+  end)
+
+  -- A base change while a newer diff is still reading must not put the diff showing
+  -- back over it.
+  btv.test.it("keeps an open in flight across a base change", function(t)
+    local delay, restore = S.delay_diffs()
+    local ok, err = pcall(function()
+      local dir = open_repo_file(t)
+      local other = S.write(dir, "g.txt", "g1\n")
+      t:cmd("GitDiff")
+      expect_pane(t, 1, { "⋯ 12 unchanged lines" })
+      delay(150)
+      local done = false
+      diff.open({ file = other }):next(function()
+        done = true
+      end)
+      btv.o["git.base"] = "main"
+      t:wait_for(function()
+        return done
+      end, { tries = 200, interval = 10 })
+      t:wait_for(function()
+        local s = diff.state()
+        return s and s.shown and s.title:match("^g%.txt") ~= nil
+      end, { tries = 100, interval = 10, message = "the base change dropped the newer open" })
     end)
     restore()
     if not ok then

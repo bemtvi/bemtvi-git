@@ -267,7 +267,8 @@ local function colour()
       paint_syntax()
     end)()
     :catch(function(e)
-      btv.notify(PREFIX .. "colouring the conflict: " .. tostring(e), btv.log.levels.WARN)
+      local msg = type(e) == "table" and (e.message or e.code) or tostring(e)
+      btv.notify(PREFIX .. "colouring the conflict: " .. msg, btv.log.levels.WARN)
     end)
 end
 
@@ -298,11 +299,11 @@ local function closed()
   local views = state.views
   state.generation = state.generation + 1
   forget()
+  -- Each view, mounted yet or not: one closed before its window came would be left
+  -- open, a tab of panes nothing owns.
   for _, view in ipairs(views) do
     view:on_close(function() end)
-    if view:winid() then
-      view:close()
-    end
+    view:close()
   end
 end
 
@@ -354,6 +355,10 @@ local function render(row)
   local width = #tostring(#panes.result)
   return btv
     .wait_for(function()
+      -- Superseded (closed, or opened again): nothing to wait for.
+      if generation ~= state.generation or state.panes ~= panes then
+        return true
+      end
       for _, view in ipairs(views) do
         if not view:bufnr() or not view:winid() then
           return false

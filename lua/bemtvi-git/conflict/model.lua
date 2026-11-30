@@ -26,18 +26,30 @@ local CHOICES = {
 }
 M.CHOICES = CHOICES
 
--- A marker line: the 7 characters alone, or followed by a space and a label. git ends
--- the markers with the CRLF of the lines around them, which a file of mixed line endings
--- keeps in the buffer.
-local function marker(line, chars)
+-- A marker line: `size` marker characters alone, or followed by a space and a label.
+-- git ends the markers with the CRLF of the lines around them, which a file of mixed
+-- line endings keeps in the buffer.
+local function marker(line, char, size)
   if line:sub(-1) == "\r" then
     line = line:sub(1, -2)
   end
+  local chars = char:rep(size)
   if line == chars then
     return ""
   end
-  if line:sub(1, 8) == chars .. " " then
-    return line:sub(9)
+  if line:sub(1, size + 1) == chars .. " " then
+    return line:sub(size + 2)
+  end
+  return nil
+end
+
+-- The size of the conflict a line opens: 7 `<`, or more where the file's
+-- `conflict-marker-size` asks for longer markers. nil for a line that opens none.
+local function opening(line)
+  local run = line:match("^(<<<<<<<+)") or ""
+  local size = #run
+  if size > 0 and marker(line, "<", size) then
+    return size
   end
   return nil
 end
@@ -45,32 +57,46 @@ end
 -- `parse(lines)` -> segments: `{ common = { lines } }` and `{ conflict = { ours, base?,
 -- theirs, raw, ours_label, theirs_label } }`, in order. Raises on a conflict that is
 -- nested, unterminated or out of order: resolving one would write wrong lines back.
--- A `=======` outside a conflict (a setext heading) is plain text.
+-- A `=======` outside a conflict (a setext heading) is plain text, and so are marker
+-- lines of another size inside one (a recursive merge's base nests longer markers).
 function M.parse(lines)
   local out = {}
   local common = {}
-  local c, mode
+  local c, mode, size
   for i, line in ipairs(lines) do
-    local start, base, sep, stop =
-      marker(line, "<<<<<<<"),
-      marker(line, "|||||||"),
-      marker(line, "======="),
-      marker(line, ">>>>>>>")
     if not c then
-      if start then
+      size = opening(line)
+      if size then
         if #common > 0 then
           out[#out + 1] = { common = common }
           common = {}
         end
-        c = { ours = {}, theirs = {}, raw = { line }, ours_label = start, first = i }
+        c = {
+          ours = {},
+          theirs = {},
+          raw = { line },
+          ours_label = marker(line, "<", size),
+          first = i,
+        }
         mode = "ours"
       else
         common[#common + 1] = line
       end
     else
+      local start, base, sep, stop =
+        marker(line, "<", size),
+        marker(line, "|", size),
+        marker(line, "=", size),
+        marker(line, ">", size)
       c.raw[#c.raw + 1] = line
       if start then
-        error(("bemtvi-git: conflict at line %d: a <<<<<<< inside another conflict"):format(i), 0)
+        error(
+          ("bemtvi-git: conflict at line %d: a %s inside another conflict"):format(
+            i,
+            ("<"):rep(size)
+          ),
+          0
+        )
       elseif mode == "ours" and base then
         c.base = {}
         mode = "base"
@@ -81,7 +107,14 @@ function M.parse(lines)
         out[#out + 1] = { conflict = c }
         c, mode = nil, nil
       elseif stop then
-        error(("bemtvi-git: conflict at line %d: >>>>>>> before ======="):format(i), 0)
+        error(
+          ("bemtvi-git: conflict at line %d: %s before %s"):format(
+            i,
+            (">"):rep(size),
+            ("="):rep(size)
+          ),
+          0
+        )
       elseif mode == "ours" then
         c.ours[#c.ours + 1] = line
       elseif mode == "base" then
@@ -92,7 +125,10 @@ function M.parse(lines)
     end
   end
   if c then
-    error(("bemtvi-git: the conflict at line %d never ends (no >>>>>>>)"):format(c.first), 0)
+    error(
+      ("bemtvi-git: the conflict at line %d never ends (no %s)"):format(c.first, (">"):rep(size)),
+      0
+    )
   end
   if #common > 0 then
     out[#out + 1] = { common = common }

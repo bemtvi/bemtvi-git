@@ -33,10 +33,16 @@ function M.kind(index, worktree)
 end
 
 -- The diff base in effect: `{ rev, merge_base }` from the plugin's options (a workspace
--- override wins over the global value).
+-- override wins over the global value). An empty `git.base` fails loud: `setup` refuses
+-- one, but `btv.o` / `btv.wso` (or a workspace restored at startup) can still set it,
+-- and to `btv.git.status` an empty revision means the index, not a commit.
 function M.base()
+  local rev = btv.o["git.base"]
+  if rev == "" then
+    error("bemtvi-git: git.base must name a revision, got an empty string", 0)
+  end
   return {
-    rev = btv.o["git.base"],
+    rev = rev,
     merge_base = btv.o["git.merge_base"],
   }
 end

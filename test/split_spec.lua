@@ -226,6 +226,22 @@ btv.test.describe(":GitDiffSplit", function()
     expect(fillers(buf)).to_equal({})
   end)
 
+  btv.test.it("closes when the buffer is wiped from the base pane", function(t)
+    local _, buf = open_file(t, 3)
+    t:feed("ggdd")
+    t:cmd("GitDiffSplit")
+    t:wait_for(split.state)
+    local view = split.state().view
+    btv.win.set_current(view:winid())
+    t:wait_for(function()
+      return btv.win.current() == view:winid()
+    end)
+    t:cmd("bwipeout! " .. buf)
+    t:wait_for(function()
+      return split.state() == nil and view:winid() == nil
+    end, { tries = 100, interval = 10, message = "the split outlived its buffer" })
+  end)
+
   btv.test.it("backs the base's code fence with a line background", function(t)
     local dir = S.repo()
     local path = S.write(dir, "doc.md", "intro\n```lua\nlocal x = 1\n```\n")
@@ -267,13 +283,13 @@ btv.test.describe(":GitDiffSplit", function()
       t:wait_for(function()
         return btv.buf.lines(buf, 0, 1, false)[1] == "A"
       end)
-      delay(150)
+      delay(30)
       split.refresh()
       t:feed("ggOB<Esc>")
       t:wait_for(function()
         return btv.buf.lines(buf, 0, 1, false)[1] == "B"
       end)
-      delay(500)
+      delay(150)
       local done = false
       split.refresh():next(function()
         done = true

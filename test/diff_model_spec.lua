@@ -215,6 +215,37 @@ btv.test.describe("diff model", function()
     expect(os.clock() - started < 1).to_equal(true)
   end)
 
+  -- The changed-text budget bounds bytes, but marking a pair costs its LCS tables: two
+  -- 400-character words (a hash, a minified line) cost two 160k-cell tables, so 64 such
+  -- pairs, well inside the byte budget, cost the editor seconds per refresh.
+  btv.test.it("marks many long changed words quickly, the first ones still finely", function()
+    local old, new = {}, {}
+    for i = 1, 64 do
+      local b = {}
+      for k = 1, 400 do
+        b[k] = string.char(97 + (k * 7 + i) % 26)
+      end
+      local s = table.concat(b)
+      old[i] = s
+      new[i] = "X" .. s:sub(2, 200) .. "Y" .. s:sub(202, 399) .. "Z"
+    end
+    local best = math.huge
+    local lines
+    for _ = 1, 3 do
+      local started = os.clock()
+      lines = model.build(old, new, { h(1, 64, 1, 64) })
+      best = math.min(best, os.clock() - started)
+      if best < 0.3 then
+        break
+      end
+    end
+    expect(best < 0.3).to_equal(true)
+    -- Within the budget, a pair still gets its three changed characters.
+    expect(#lines[65].spans).to_equal(3)
+    -- Past it, a pair still gets marks: its whole differing middle.
+    expect(lines[128].spans).to_equal({ { 0, 400 } })
+  end)
+
   btv.test.it("pairs a hunk of many long lines quickly", function()
     local chars = "abcdefghijklmnopqrstuvwxyz0123456789 .,;(){}"
     local seed = 1
@@ -237,5 +268,31 @@ btv.test.describe("diff model", function()
     local started = os.clock()
     model.pair(old, new)
     expect(os.clock() - started < 0.25).to_equal(true)
+  end)
+end)
+
+btv.test.describe("diff.model.reader", function()
+  btv.test.it("reads the lines lines_of would, a range at a time, in order", function()
+    for _, text in ipairs({
+      "a\nb\r\nc\n",
+      "a\n\nc",
+      "a\r\n\r\nlast\r",
+      "",
+      "\n",
+      "one",
+    }) do
+      local all = model.lines_of(text)
+      local read = model.reader(text)
+      local got = {}
+      for _, range in ipairs({ { 1, 1 }, { 2, 2 }, { 3, 5 } }) do
+        for _, l in ipairs(read(range[1], range[2])) do
+          got[#got + 1] = l
+        end
+      end
+      expect(got).to_equal(all)
+    end
+    local read = model.reader("l1\nl2\nl3\nl4\nl5\n")
+    expect(read(2, 3)).to_equal({ "l2", "l3" })
+    expect(read(5, 6)).to_equal({ "l5" })
   end)
 end)

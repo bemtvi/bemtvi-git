@@ -723,7 +723,7 @@ local function follow(buf)
 end
 
 -- `open(spec)` -> promise: show the diff of `spec.file`, in a new tab, replacing a diff
--- already open.
+-- already open. It fulfils with `true` once shown, `false` when a newer open overtook it.
 --
 -- ```
 -- spec.file        the file (an absolute path)
@@ -746,13 +746,19 @@ function M.open(spec)
   if not spec.new_rev and spec.buf == nil then
     spec.buf = buffer_of(spec.file)
   end
-  -- Only the newest open shows, whichever reads its versions first.
+  -- Only the newest open shows, whichever reads its versions first. Until it lands it
+  -- is `requested`: what a base change reopens, not the diff it is about to replace.
   state.opening = (state.opening or 0) + 1
   local opening = state.opening
+  state.requested = spec
   return btv.async(function()
-    local got = btv.await(gather(spec))
+    local ok, got = pcall(btv.await, gather(spec))
     if opening ~= state.opening then
-      return
+      return false
+    end
+    state.requested = nil
+    if not ok then
+      error(got, 0)
     end
     closed()
     state.generation = state.generation + 1
@@ -776,6 +782,7 @@ function M.open(spec)
     end
     btv.await(render(false))
     colour()
+    return true
   end)()
 end
 
@@ -845,19 +852,25 @@ end
 
 -- The diff base options changed: an open diff that compares against the base opens
 -- again against the new one (its panes are named after the base), in the layout it had.
+--
+-- An open still reading is what shows next, so that is what opens again (it may have
+-- read the old base), in its own layout; the diff it replaces is left alone.
 function M.base_changed()
-  local spec = state.spec
+  local pending = state.requested
+  local spec = pending or state.spec
   if not (spec and spec.rev == nil and not spec.new_rev) then
     return
   end
-  local layout = state.layout
+  local layout = not pending and state.layout or nil
   -- The diffed buffer may be gone since: the file on disk then, as `refresh` does.
   if spec.buf and not btv.buf.is_valid(spec.buf) then
     spec.buf = nil
   end
   M.open(spec)
-    :next(function()
-      return M.layout(layout)
+    :next(function(shown)
+      if shown and layout then
+        return M.layout(layout)
+      end
     end)
     :catch(function(e)
       btv.notify(tostring(e), btv.log.levels.ERROR)

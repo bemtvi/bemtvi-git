@@ -159,12 +159,13 @@ M.INLINE_CELL_LIMIT = 250000
 --
 -- Bounded: the shared leading/trailing characters are trimmed first (an edit inside a long line shrinks to a tiny middle, and
 -- the trim can't change the answer — trimmed characters are equal, so the LCS would have
--- matched them anyway), and a middle still over `INLINE_CELL_LIMIT` cells degrades to
--- "the whole middle changed" instead of allocating the table.
-local function char_inline(a_line, b_line)
+-- matched them anyway), and a middle still over `INLINE_CELL_LIMIT` cells, or over the
+-- `room` left, degrades to "the whole middle changed" instead of allocating the table.
+-- Also returns the cells it spent.
+local function char_inline(a_line, b_line, room)
   a_line, b_line = a_line or "", b_line or ""
   if a_line == b_line then
-    return { a = {}, b = {} } -- nothing to split into characters
+    return { a = {}, b = {} }, 0 -- nothing to split into characters
   end
   local changed_a, changed_b = {}, {}
   local sa, la = char_starts(a_line)
@@ -174,7 +175,9 @@ local function char_inline(a_line, b_line)
   local p = common_prefix(ca, cb)
   local s = common_suffix(ca, cb, p)
 
-  if (na - s - p) * (nb - s - p) > M.INLINE_CELL_LIMIT then
+  local cells = (na - s - p) * (nb - s - p)
+  if cells > M.INLINE_CELL_LIMIT or cells > room then
+    cells = 0
     for i = p + 1, na - s do
       changed_a[i] = true
     end
@@ -197,19 +200,21 @@ local function char_inline(a_line, b_line)
       end
     end
   end
-  return { a = coalesce(changed_a, sa, la), b = coalesce(changed_b, sb, lb) }
+  return { a = coalesce(changed_a, sa, la), b = coalesce(changed_b, sb, lb) }, cells
 end
 
 -- The share of characters two strings have in common, by the character LCS: `2 * lcs /
--- (#a + #b)`, 1 for equal strings. Measured in characters, not bytes.
-local function char_similarity(a, b)
+-- (#a + #b)`, 1 for equal strings. Measured in characters, not bytes. 0 when the table
+-- would be over `INLINE_CELL_LIMIT` or the `room` left. Also returns the cells it spent.
+local function char_similarity(a, b, room)
   local ca = chars_of(a, char_starts(a))
   local cb = chars_of(b, char_starts(b))
   if #ca + #cb == 0 then
-    return 1
+    return 1, 0
   end
-  if #ca * #cb > M.INLINE_CELL_LIMIT then
-    return 0
+  local cells = #ca * #cb
+  if cells > M.INLINE_CELL_LIMIT or cells > room then
+    return 0, 0
   end
   local same = 0
   for _, op in ipairs(lcs_ops(ca, cb)) do
@@ -217,7 +222,7 @@ local function char_similarity(a, b)
       same = same + 1
     end
   end
-  return 2 * same / (#ca + #cb)
+  return 2 * same / (#ca + #cb), cells
 end
 
 -- How alike two words must be, by `char_similarity`, for a replaced word to be marked
@@ -342,10 +347,20 @@ end
 -- its characters, and marks a space or one punctuation character apart joined. The
 -- shared leading/trailing tokens are trimmed first, and a middle over
 -- `INLINE_CELL_LIMIT` cells is one change.
-function M.inline(a_line, b_line)
+--
+-- `room` (optional) caps the LCS cells the call may spend in all, so a caller marking
+-- many pairs can bound their total: past it, what is left is marked coarsely (a
+-- differing middle as one change, a replaced word whole). The result's `cost` is the
+-- cells spent.
+function M.inline(a_line, b_line, room)
   a_line, b_line = a_line or "", b_line or ""
+  room = room or math.huge
+  local spent = 0
+  local function spend(cells)
+    room, spent = room - cells, spent + cells
+  end
   if a_line == b_line then
-    return { a = {}, b = {} }
+    return { a = {}, b = {}, cost = 0 }
   end
   local ta, tb = M.tokens(a_line), M.tokens(b_line)
   local xa, xb = {}, {}
@@ -366,14 +381,15 @@ function M.inline(a_line, b_line)
   -- One run of removed tokens beside one of added ones.
   local function change(dels, adds)
     local a1, b1 = ta[dels[1]], tb[adds[1]]
-    if
-      #dels == 1
-      and #adds == 1
-      and a1.kind == "word"
-      and b1.kind == "word"
-      and char_similarity(a1.text, b1.text) > M.REFINE_SIMILARITY
-    then
-      local inner = char_inline(a1.text, b1.text)
+    local alike = false
+    if #dels == 1 and #adds == 1 and a1.kind == "word" and b1.kind == "word" then
+      local sim, cells = char_similarity(a1.text, b1.text, room)
+      spend(cells)
+      alike = sim > M.REFINE_SIMILARITY
+    end
+    if alike then
+      local inner, cells = char_inline(a1.text, b1.text, room)
+      spend(cells)
       for _, sp in ipairs(inner.a) do
         sa[#sa + 1] = { a1.s + sp[1], a1.s + sp[2] }
       end
@@ -389,7 +405,8 @@ function M.inline(a_line, b_line)
       whole(sb, tb[j])
     end
   end
-  if (na - p) * (nb - p) > M.INLINE_CELL_LIMIT then
+  local cells = (na - p) * (nb - p)
+  if cells > M.INLINE_CELL_LIMIT or cells > room then
     if na > p then
       sa[1] = { ta[p + 1].s, ta[na].e }
     end
@@ -397,6 +414,7 @@ function M.inline(a_line, b_line)
       sb[1] = { tb[p + 1].s, tb[nb].e }
     end
   else
+    spend(cells)
     local mid_a, mid_b = {}, {}
     for i = p + 1, na do
       mid_a[#mid_a + 1] = xa[i]
@@ -428,7 +446,7 @@ function M.inline(a_line, b_line)
   table.sort(sb, function(x, y)
     return x[1] < y[1]
   end)
-  return { a = merge_gaps(sa, a_line), b = merge_gaps(sb, b_line) }
+  return { a = merge_gaps(sa, a_line), b = merge_gaps(sb, b_line), cost = spent }
 end
 
 return M

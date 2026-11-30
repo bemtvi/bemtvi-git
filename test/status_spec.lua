@@ -202,3 +202,21 @@ btv.test.describe("status.list untracked dates", function()
     expect(res.files[2].rel).to_be("older.txt")
   end)
 end)
+
+btv.test.describe("status.base", function()
+  btv.test.it("fails loud on an empty git.base, from the global value or a workspace", function()
+    -- `rev = ""` reaches `btv.git.status` as the index, not a revision: a typo'd override
+    -- would silently compare against something else.
+    btv.o["git.base"] = ""
+    local ok, err = pcall(status.base)
+    btv.o["git.base"] = nil
+    expect(ok).to_be(false)
+    expect(tostring(err):find("git.base", 1, true) ~= nil).to_be(true)
+
+    btv.wso["git.base"] = ""
+    ok = pcall(status.base)
+    btv.wso["git.base"] = nil
+    expect(ok).to_be(false)
+    expect(status.base().rev).to_be("HEAD")
+  end)
+end)

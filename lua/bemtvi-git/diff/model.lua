@@ -38,6 +38,13 @@ M.PAIR_WORK_LIMIT = 1000000
 -- side on shared rows, unmarked.
 M.DETAIL_BYTES = 64 * 1024
 
+-- And how many LCS cells marking those pairs may cost in all. The bytes alone don't bound
+-- it: a pair of 500-character words (a hash, a minified line) is two tables of 250k
+-- cells, so 64 of them, inside the byte budget, would cost seconds. Half a million cells is
+-- a tenth of a second or so, and a thousand pairs of typical lines. Past it, the pairs
+-- left are marked coarsely (`inline.inline`'s `room`).
+M.DETAIL_CELLS = 500000
+
 -- The bytes of `lines`' text.
 local function size_of(lines)
   local n = 0
@@ -147,6 +154,33 @@ function M.lines_of(text)
   return out
 end
 
+-- `reader(text)` -> `read(first, last)`: lines `first`..`last` (1-based) of `text`, as
+-- `lines_of` splits them, fewer past its end. Calls must ask for ranges in order, each
+-- past the one before: the text is walked once, and only as far as the last line asked
+-- for, so a few lines of a big file don't cost a split of all of it.
+function M.reader(text)
+  local find, sub, byte = string.find, string.sub, string.byte
+  local n = #text
+  local pos, line = 1, 1
+  return function(first, last)
+    assert(first >= line, "bemtvi-git: model.reader: ranges must come in order")
+    local out = {}
+    while line <= last and pos <= n do
+      local nl = find(text, "\n", pos, true)
+      if line >= first then
+        local stop = nl and nl - 1 or n
+        if nl and stop >= pos and byte(text, stop) == 13 then
+          stop = stop - 1
+        end
+        out[#out + 1] = sub(text, pos, stop)
+      end
+      line = line + 1
+      pos = (nl or n) + 1
+    end
+    return out
+  end
+end
+
 -- `pair(old, new)` -> for each of `new` (a hunk's added lines, as text), the index of
 -- the line of `old` (its removed lines) it pairs with, or nil for a line that was added
 -- outright: the pairing `build` and the side-by-side layouts use, so the change marks in
@@ -175,6 +209,7 @@ function M.build(old, new, hunks)
   local out = {}
   local o, n = 1, 1
   local budget = M.DETAIL_BYTES
+  local cells = M.DETAIL_CELLS
   local function normal_until(old_stop)
     while o < old_stop do
       out[#out + 1] = { kind = "normal", text = new[n] or old[o], old = o, new = n }
@@ -206,7 +241,8 @@ function M.build(old, new, hunks)
     pair_lines(deleted, added, not detailed)
     for _, d in ipairs(deleted) do
       if d.pair and not d.weak then
-        local spans = inline.inline(d.text, d.pair.text)
+        local spans = inline.inline(d.text, d.pair.text, cells)
+        cells = cells - spans.cost
         d.spans = spans.a
         d.pair.spans = spans.b
       end
@@ -268,15 +304,13 @@ function M.side_by_side(visible)
       if d and a and d.pair == a then
         left[#left + 1], right[#right + 1] = d, a
         i, j = i + 1, j + 1
-      elseif d and (not d.pair or not a) then
-        left[#left + 1], right[#right + 1] = d, { filler = true }
-        i = i + 1
-      elseif a and (not a.pair or not d) then
+      elseif a and (not d or (d.pair and not a.pair)) then
         left[#left + 1], right[#right + 1] = { filler = true }, a
         j = j + 1
       else
-        -- Both have partners, not each other (a pair the context cut apart): one side
-        -- at a time keeps the walk moving.
+        -- A deleted line with no partner, or none left opposite it. (Both having
+        -- partners, not each other, can't happen: pairs keep their order, and a run holds
+        -- every line of its hunk. Were it to, one side at a time keeps the walk moving.)
         left[#left + 1], right[#right + 1] = d, { filler = true }
         i = i + 1
       end

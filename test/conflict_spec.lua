@@ -219,6 +219,42 @@ btv.test.describe(":GitConflict", function()
     end)
   end)
 
+  btv.test.it("from the picker, waits for a file whose text is read later", function(t)
+    -- A daemon session names the new buffer at once and fills it when the bytes land,
+    -- with `BufReadPost`. A `BufReadCmd` that fills it later does the same, locally.
+    local path, buf = conflicted(t)
+    local text = btv.buf.lines(buf, 0, -1, false)
+    t:cmd("enew")
+    t:cmd("bwipeout! " .. buf)
+    local id = btv.autocmd.create("BufReadCmd", {
+      pattern = path,
+      callback = function(a)
+        btv.timer(function()
+          btv.buf.set_lines(a.buf, 0, -1, false, text):next(function()
+            btv.autocmd.exec("BufReadPost", { buffer = a.buf })
+          end)
+        end, 50)
+        return true
+      end,
+    })
+    local ok, err = pcall(function()
+      t:cmd("cd " .. btv.utils.dirname(path))
+      t:cmd("GitChanges")
+      t:wait_for(function()
+        return btv._picker ~= nil and #(btv._picker.items or {}) > 0
+      end)
+      t:feed("<C-o>")
+      t:wait_for(function()
+        local s = shown()
+        return s and btv.buf.name(s.buf) == path
+      end)
+    end)
+    btv.autocmd.del(id)
+    if not ok then
+      error(err, 0)
+    end
+  end)
+
   btv.test.it("tints a side's lines above their syntax colours", function(t)
     btv.hl.define(0, "@markup.raw", { fg = "#a0a0a0", bg = "#303030" })
     local dir = btv.test.tempdir()
@@ -344,6 +380,19 @@ btv.test.describe(":GitConflict and its buffer", function()
       return btv.buf.lines(buf, 0, 2, false)[2] == "A ours"
     end)
     expect(conflict.state().choices[1]).to_equal("ours")
+  end)
+
+  btv.test.it("opened twice at once, leaves one view", function(t)
+    local _, buf = conflicted(t)
+    local tabs = #btv.tabpage.list()
+    local first = conflict.open(buf)
+    conflict.open(buf)
+    t:wait_for(shown)
+    t:idle()
+    expect(#btv.tabpage.list()).to_equal(tabs + 1)
+    -- The first, superseded, ends quietly rather than failing as never mounted.
+    local ok, err = pcall(btv.await, first)
+    expect({ ok, err }).to_equal({ true, nil })
   end)
 
   btv.test.it("closes when the conflicted buffer is wiped", function(t)

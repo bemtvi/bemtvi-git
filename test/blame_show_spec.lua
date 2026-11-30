@@ -75,6 +75,84 @@ btv.test.describe(":GitBlame", function()
     end)
   end)
 
+  btv.test.it("lights up a big commit's lines on screen, not all of them", function(t)
+    -- Marking every line of a commit on each move froze the editor on a big file.
+    local dir = S.repo()
+    local l = {}
+    for i = 1, 3000 do
+      l[i] = "line " .. i
+    end
+    local path = S.write(dir, "big.txt", table.concat(l, "\n") .. "\n")
+    S.git(dir, "add", "big.txt")
+    S.git(dir, "commit", "-q", "-m", "big")
+    t:cmd("edit " .. path)
+    t:cmd("GitBlame")
+    t:wait_for(blame.state)
+    t:wait_for(function()
+      return (t:decor(1) or {}).line_bg
+    end)
+    local lit = 0
+    local buf = blame.state().view:bufnr()
+    for _, m in ipairs(btv.buf.extmarks(buf, -1, 0, -1, { details = true })) do
+      if m[4].line_hl_group then
+        lit = lit + 1
+      end
+    end
+    expect(lit < 500).to_equal(true)
+  end)
+
+  btv.test.it("shows the newest blame when an older one answers last", function(t)
+    local _, path, shas = history(t)
+    local real = btv.git.blame
+    local calls = 0
+    btv.git.blame = function(...)
+      calls = calls + 1
+      local p = real(...)
+      if calls > 1 then
+        return p
+      end
+      return p:next(function(v)
+        return btv.promise.delay(60, v)
+      end)
+    end
+    local ok, err = pcall(function()
+      blame.open({ file = path, rev = shas[1] })
+      blame.open({ file = path, rev = shas[3] })
+      t:wait_for(blame.state)
+      btv.await(btv.promise.delay(100))
+    end)
+    btv.git.blame = real
+    if not ok then
+      error(err, 0)
+    end
+    expect(blame.state().rev).to_equal(shas[3])
+    expect(#btv.tabpage.list()).to_equal(2)
+  end)
+
+  btv.test.it("says a failure that comes as a table by its message", function(t)
+    history(t)
+    local real = btv.git.discover
+    btv.git.discover = function()
+      return btv.promise.reject({ code = "EIO", message = "the disk went away" })
+    end
+    local said = {}
+    local real_notify = btv.notify
+    btv.notify = function(msg)
+      said[#said + 1] = tostring(msg)
+    end
+    local ok, err = pcall(function()
+      t:cmd("GitBlame")
+      t:wait_for(function()
+        return #said > 0
+      end)
+    end)
+    btv.git.discover, btv.notify = real, real_notify
+    if not ok then
+      error(err, 0)
+    end
+    expect(said).to_equal({ "bemtvi-git: the disk went away" })
+  end)
+
   btv.test.it("<CR> shows what the line's commit changed in the file", function(t)
     local _, _, shas = history(t)
     t:cmd("GitBlame")
@@ -234,6 +312,34 @@ btv.test.describe(":GitShow", function()
       return show.state() ~= nil
     end)
     expect(t:lines()).to_equal({ "one", "two", "three" })
+  end)
+
+  btv.test.it("shows the newest request when an older one answers last", function(t)
+    local _, path = history(t)
+    local real = btv.git.show
+    local calls = 0
+    btv.git.show = function(...)
+      calls = calls + 1
+      local p = real(...)
+      if calls > 1 then
+        return p
+      end
+      return p:next(function(v)
+        return btv.promise.delay(60, v)
+      end)
+    end
+    local ok, err = pcall(function()
+      show.open({ file = path, rev = "HEAD~2" })
+      show.open({ file = path, rev = "HEAD" })
+      t:wait_for(show.state)
+      btv.await(btv.promise.delay(100))
+    end)
+    btv.git.show = real
+    if not ok then
+      error(err, 0)
+    end
+    expect(t:lines()).to_equal({ "one", "TWO", "three", "four" })
+    expect(#btv.tabpage.list()).to_equal(2)
   end)
 
   btv.test.it("parses its argument", function()

@@ -249,6 +249,28 @@ btv.test.describe("change marks", function()
     expect(said).to_equal({ "bemtvi-git: cannot read keep.txt", "bemtvi-git: cannot read mod.txt" })
   end)
 
+  btv.test.it("say an empty git.base, naming the option, and mark nothing", function(t)
+    open_repo_file(t)
+    t:feed("jcwB<Esc>")
+    expect_marks(t, { "..", "~#", "..", "..", ".." }, "the edit is marked")
+    local said = {}
+    local real = btv.notify
+    btv.notify = function(msg, level, ...)
+      if type(msg) == "string" and msg:find("bemtvi-git", 1, true) then
+        said[#said + 1] = msg
+      end
+      return real(msg, level, ...)
+    end
+    local ok, err = pcall(function()
+      btv.wso["git.base"] = ""
+      expect_marks(t, { "..", "..", "..", "..", ".." }, "no marks against an empty base")
+    end)
+    btv.notify = real
+    btv.wso["git.base"] = nil
+    assert(ok, err)
+    expect(said).to_equal({ "bemtvi-git: git.base must name a revision, got an empty string" })
+  end)
+
   btv.test.it("keep no state for a buffer refreshed after it is gone", function(t)
     open_repo_file(t)
     local buf = t:buf()
@@ -286,6 +308,26 @@ btv.test.describe("change marks", function()
     -- A line added above an edited one: the edited line is the changed one.
     t:feed("6Gccd!<Esc>Oabove<Esc>")
     expect_marks(t, { "..", "~#", "+#", "+#", "..", "+#", "~#", ".." }, "above added, d! changed")
+  end)
+
+  btv.test.it("read a mixed hunk's base lines without splitting the whole base", function(t)
+    -- Pairing a mixed hunk needs its few removed lines: splitting every line of the base
+    -- on each settled edit costs a big file a hitch per keystroke burst.
+    local model = require("bemtvi-git.diff.model")
+    local real = model.lines_of
+    local split_all = 0
+    model.lines_of = function(...)
+      split_all = split_all + 1
+      return real(...)
+    end
+    local ok, err = pcall(function()
+      open_repo_file(t)
+      t:feed("jcwB!<Esc>onew one<Esc>")
+      expect_marks(t, { "..", "~#", "+#", "..", "..", ".." }, "B! changed, new one added")
+    end)
+    model.lines_of = real
+    assert(ok, err)
+    expect(split_all).to_be(0)
   end)
 
   btv.test.it("diff a buffer without reading its lines into Lua", function(t)

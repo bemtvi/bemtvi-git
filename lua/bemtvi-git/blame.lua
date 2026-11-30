@@ -17,13 +17,14 @@ M.max_author_cells = 20
 local PREFIX = "bemtvi-git: "
 
 local ns = btv.ns.create("bemtvi-git-blame")
-local ns_active = btv.ns.create("bemtvi-git-blame-active")
 
 local state = {
   view = nil,
   -- What's shown: { file, rev, root, lines = { { sha, file, first } }, commits }.
   shown = nil,
   generation = 0,
+  -- The newest `open` asked for: an older one answering later is dropped.
+  request = 0,
   active = nil,
   moved = nil,
   ready = false,
@@ -31,6 +32,11 @@ local state = {
 
 local function fail(msg)
   error(PREFIX .. msg, 0)
+end
+
+-- A rejection's text: `btv.git` and `btv.wait_for` reject with a `{ message }` table.
+local function said(e)
+  return type(e) == "table" and (e.message or e.code) or tostring(e)
 end
 
 -- A control character in a name has no width to measure.
@@ -97,8 +103,9 @@ local function line_at(row)
   return state.shown and state.shown.lines[row]
 end
 
--- Lights up the commit under the cursor and says its summary, only as it changes: this
--- runs for every move of the cursor, and the marks are for every line of the commit.
+-- Lights up the commit under the cursor and says its summary, only as it changes. The
+-- lines are lit by the provider below, on screen only: a commit can have every line of
+-- a big file.
 local function follow_cursor()
   local win = btv.win.current()
   if not ours(win) or not state.ready then
@@ -109,15 +116,30 @@ local function follow_cursor()
     return
   end
   state.active = line.sha
-  local marks = {}
-  for i, other in ipairs(state.shown.lines) do
-    if other.sha == line.sha then
-      marks[#marks + 1] = { line = i - 1, col = 0, line_hl_group = "GitBlameActive", priority = 50 }
-    end
-  end
-  state.view:set_decor(ns_active, marks)
+  btv.decor.invalidate({ buf = state.view:bufnr() })
   local c = state.shown.commits[line.sha]
   btv.echo(("%s %s, %s: %s"):format(line.sha:sub(1, 8), clean(c.author), date(c.time), c.summary))
+end
+
+-- Lights up the visible lines of the active commit in the blame's buffer `buf`.
+local function light(buf)
+  btv.decor.provider({
+    name = "bemtvi-git.blame",
+    bufs = { buf = buf },
+    on_range = function(ctx, publish)
+      local marks = {}
+      local shown, active = state.shown, state.active
+      if shown and active and state.view and state.view:bufnr() == ctx.buf then
+        for row = ctx.top, ctx.bot do
+          local line = shown.lines[row + 1]
+          if line and line.sha == active then
+            marks[#marks + 1] = { row, 0, line_hl_group = "GitBlameActive", priority = 50 }
+          end
+        end
+      end
+      publish(marks)
+    end,
+  })
 end
 
 -- The line under the cursor, or nil (and says so) outside the view.
@@ -149,7 +171,7 @@ function M.show_commit()
     spec.rev = c.parents[1]
   end
   return require("bemtvi-git.diff").open(spec):catch(function(e)
-    btv.notify(tostring(e), btv.log.levels.ERROR)
+    btv.notify(said(e), btv.log.levels.ERROR)
   end)
 end
 
@@ -187,7 +209,7 @@ function M.blame_parent()
       btv.await(M.open({ file = file, rev = parent }))
     end)()
     :catch(function(e)
-      btv.notify(tostring(e), btv.log.levels.ERROR)
+      btv.notify(said(e), btv.log.levels.ERROR)
     end)
 end
 
@@ -205,10 +227,9 @@ function M.close()
   local view = state.view
   forget()
   if view then
+    -- Mounted yet or not: one closed before its window came would stay open.
     view:on_close(function() end)
-    if view:winid() then
-      view:close()
-    end
+    view:close()
   end
 end
 
@@ -226,12 +247,24 @@ function M.open(spec)
   end
   local file = btv.utils.normalize(spec.file)
   local rev = spec.rev or "HEAD"
+  state.request = state.request + 1
+  local request = state.request
   return btv.async(function()
     local ok, blame = pcall(btv.await, btv.git.blame(file, { rev = rev }))
+    if request ~= state.request then
+      return
+    end
     if not ok then
       fail(type(blame) == "table" and (blame.message or blame.code) or tostring(blame))
     end
-    local root = btv.await(btv.git.discover(file)).root
+    local found, repo = pcall(btv.await, btv.git.discover(file))
+    if not found then
+      fail(type(repo) == "table" and (repo.message or repo.code) or tostring(repo))
+    end
+    local root = repo.root
+    if request ~= state.request then
+      return
+    end
     local text = model.lines_of(blame.text)
     local lines = {}
     for _, e in ipairs(blame.entries) do
@@ -262,7 +295,8 @@ function M.open(spec)
       )
     end
     btv.await(btv.wait_for(function()
-      return view:bufnr() and view:winid()
+      -- Closed, or replaced, before it showed: nothing to wait for.
+      return generation ~= state.generation or (view:bufnr() and view:winid())
     end, { tries = 400, interval = 5, message = PREFIX .. "the blame never mounted" }))
     if generation ~= state.generation then
       return
@@ -273,6 +307,7 @@ function M.open(spec)
     btv.wo[win].number = true
     btv.wo[win].relativenumber = false
     view:set_decor(ns, gutter_marks(state.shown))
+    light(buf)
     for _, mode in ipairs({ "n", "helix", "modeless" }) do
       for _, k in ipairs(KEYS) do
         btv.keymap.set(mode, k[1], k[3], { buffer = buf, desc = "git blame: " .. k[2] })

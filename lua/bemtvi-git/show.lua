@@ -15,6 +15,8 @@ local state = {
   key = nil,
   places = {},
   generation = 0,
+  -- The newest `open` asked for: an older one answering later is dropped.
+  request = 0,
   ready = false,
 }
 
@@ -42,10 +44,9 @@ function M.close()
   local view = state.view
   forget()
   if view then
+    -- Mounted yet or not: one closed before its window came would stay open.
     view:on_close(function() end)
-    if view:winid() then
-      view:close()
-    end
+    view:close()
   end
 end
 
@@ -63,8 +64,13 @@ function M.open(spec)
   local file = btv.utils.normalize(spec.file)
   local rev = spec.rev
   local merge_base = spec.merge_base == true
+  state.request = state.request + 1
+  local request = state.request
   return btv.async(function()
     local ok, text = pcall(btv.await, btv.git.show(file, rev, { merge_base = merge_base }))
+    if request ~= state.request then
+      return
+    end
     if not ok then
       fail(type(text) == "table" and (text.message or text.code) or tostring(text))
     end
@@ -82,7 +88,8 @@ function M.open(spec)
     view:set_lines(model.lines_of(text))
     view:mount({ tab = true })
     btv.await(btv.wait_for(function()
-      return view:bufnr() and view:winid()
+      -- Closed, or replaced, before it showed: nothing to wait for.
+      return generation ~= state.generation or (view:bufnr() and view:winid())
     end, { tries = 400, interval = 5, message = PREFIX .. "the file never showed" }))
     if generation ~= state.generation then
       return

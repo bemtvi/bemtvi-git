@@ -58,6 +58,45 @@ btv.test.describe("conflict model", function()
     expect(segs[1].common).to_equal({ "Title", "=======", "text" })
   end)
 
+  btv.test.it("reads markers longer than 7, as conflict-marker-size makes them", function()
+    -- A file whose text has 7-character marker lines gets longer markers from git.
+    local segs = model.parse({
+      "Title",
+      "=======",
+      "<<<<<<<<<< HEAD",
+      "x",
+      "=======",
+      "==========",
+      "y",
+      ">>>>>>>>>> b",
+    })
+    expect(#segs).to_equal(2)
+    expect(segs[1].common).to_equal({ "Title", "=======" })
+    local c = segs[2].conflict
+    expect(c.ours).to_equal({ "x", "=======" })
+    expect(c.theirs).to_equal({ "y" })
+    expect(c.theirs_label).to_equal("b")
+  end)
+
+  btv.test.it("keeps a recursive merge's longer inner markers in the base", function()
+    local segs = model.parse({
+      "<<<<<<< a",
+      "x",
+      "||||||| merged common ancestors",
+      "<<<<<<<<< Temporary merge branch 1",
+      "p",
+      "=========",
+      "q",
+      ">>>>>>>>> Temporary merge branch 2",
+      "=======",
+      "y",
+      ">>>>>>> b",
+    })
+    local c = segs[1].conflict
+    expect(#c.base).to_equal(5)
+    expect(c.theirs).to_equal({ "y" })
+  end)
+
   btv.test.it("refuses a nested, unterminated or out-of-order conflict", function()
     for _, lines in ipairs({
       { "<<<<<<< a", "<<<<<<< b", "=======", ">>>>>>> c" },

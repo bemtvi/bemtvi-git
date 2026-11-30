@@ -172,8 +172,10 @@ the panes. When the last one is resolved, the message line says so. Nothing is s
 write the file and `git add` it yourself. If you edit the buffer some other way while the view is
 open, its conflicts are read from the buffer again.
 
-The diff3 style's base section (`|||||||`) is read and left out of the panes. A marker that is
-nested, unterminated or out of order is an error naming its line, rather than a guess.
+The diff3 style's base section (`|||||||`) is read and left out of the panes. Markers longer than
+seven characters, which git writes for a file given a `conflict-marker-size` attribute, are read
+too; inside a conflict, only markers of its own length count. A marker that is nested,
+unterminated or out of order is an error naming its line, rather than a guess.
 
 # Blame
 

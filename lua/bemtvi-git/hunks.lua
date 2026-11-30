@@ -118,11 +118,13 @@ classify = function(buf, name, base, hunks, tick)
   if not ok or not btv.buf.is_valid(buf) or btv.buf.changedtick(buf) ~= tick then
     return
   end
-  local old = model.lines_of(text)
+  -- Only the mixed hunks' lines, read in one pass that stops at the last of them: a
+  -- whole-file split would cost a big file a hitch on every settled edit.
+  local read = model.reader(text)
   for _, h in ipairs(mixed) do
-    local removed = {}
-    for i = h.old_start, h.old_start + h.old_count - 1 do
-      removed[#removed + 1] = old[i] or ""
+    local removed = read(h.old_start, h.old_start + h.old_count - 1)
+    for i = #removed + 1, h.old_count do
+      removed[i] = ""
     end
     local added = btv.buf.lines(buf, h.new_start - 1, h.new_start - 1 + h.new_count, false)
     local partner = model.pair(removed, added)
@@ -147,12 +149,16 @@ local refresh_now = btv.async(function(buf)
     btv.decor.invalidate({ buf = buf })
     return
   end
-  local base = status.base()
   local tick = btv.buf.changedtick(buf)
-  local ok, res = pcall(
-    btv.await,
-    btv.git.diff_file(name, name, { rev = base.rev, merge_base = base.merge_base, buf = buf })
-  )
+  -- A base the options can't give (an empty `git.base`) is said as a diff error is.
+  local ok, base = pcall(status.base)
+  local res = base
+  if ok then
+    ok, res = pcall(
+      btv.await,
+      btv.git.diff_file(name, name, { rev = base.rev, merge_base = base.merge_base, buf = buf })
+    )
+  end
   if state[buf] ~= s or s.seq ~= seq then
     return -- overtaken by a newer refresh, or the buffer is gone
   end
@@ -174,6 +180,9 @@ local refresh_now = btv.async(function(buf)
     -- does not resolve) is said, once per distinct message.
     if not (type(res) == "table" and res.code == "ENOREPO") then
       local msg = type(res) == "table" and (res.message or res.code) or tostring(res)
+      if msg:sub(1, #PREFIX) == PREFIX then
+        msg = msg:sub(#PREFIX + 1)
+      end
       if not said[msg] then
         said[msg] = true
         btv.notify(PREFIX .. msg, btv.log.levels.ERROR)

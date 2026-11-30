@@ -550,6 +550,18 @@ function M.open(buf)
         end,
       }
     )
+    -- The buffer going (wiped or deleted from another window, the base pane say, where
+    -- no `BufEnter` in its window says so) ends the split.
+    state.autocmds[#state.autocmds + 1] = btv.autocmd.create({ "BufDelete", "BufWipeout" }, {
+      buffer = buf,
+      callback = function()
+        btv.on_next_tick(function()
+          if state.buf == buf then
+            M.close()
+          end
+        end)
+      end,
+    })
     -- The buffer's window closing, or another buffer in it, ends the split.
     state.autocmds[#state.autocmds + 1] = btv.autocmd.create("WinClosed", {
       callback = function(args)
