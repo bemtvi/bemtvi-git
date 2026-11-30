@@ -142,6 +142,16 @@ btv.test.describe("diff model", function()
     expect(spans.b).to_equal({ { 5, 10 } })
   end)
 
+  btv.test.it("sees an edit within a word as alike, different words as not", function()
+    -- No whole word in common, but most character pairs.
+    expect(inline.similarity("one", "ne") >= model.PAIR_SIMILARITY).to_be(true)
+    expect(inline.similarity("hello", "one") < model.PAIR_SIMILARITY).to_be(true)
+    expect(inline.similarity("let x = 1", "let y = 1") >= model.PAIR_SIMILARITY).to_be(true)
+    expect(inline.similarity("", "")).to_be(1)
+    -- `pair`: an edited line and a line added after it.
+    expect(model.pair({ "one" }, { "hello", "ne" })).to_equal({ nil, 1 })
+  end)
+
   btv.test.it("pairs lines by likeness, so an inserted line doesn't shift the pairs", function()
     local old = { "alpha one", "beta two" }
     local new = { "a brand new line", "alpha one!", "beta two!" }

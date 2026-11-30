@@ -17,8 +17,11 @@
 -- a change of the base options.
 
 local status = require("bemtvi-git.status")
+local model = require("bemtvi-git.diff.model")
 
 local M = {}
+
+local classify -- defined below, before `refresh_now`
 
 -- The change marks' priority: the diff view's tint priority.
 M.PRIORITY = 160
@@ -90,6 +93,46 @@ local function forget(buf)
   told[buf] = nil
 end
 
+-- Which of a hunk's added lines are changed lines and which were added outright, when it
+-- removed some lines and added a different number: `h.kinds[k]` for its `k`-th new line,
+-- `"changed"` or `"added"`. A hunk of 1 removed and 3 added (a line edited, two added
+-- after it) marks one line changed and two added, the way the diff views pair them
+-- (`diff.model.pair`, by likeness), not all three changed.
+--
+-- It reads the hunk's old lines from the base and its new ones from the buffer: only
+-- such hunks, only their lines. A hunk adding as many lines as it removed needs nothing
+-- (every new line pairs). Without the text (the buffer moved on since the diff, or the
+-- base can't be read), `marks` falls back to position: the first lines changed, the
+-- rest added.
+classify = function(buf, name, base, hunks, tick)
+  local mixed = {}
+  for _, h in ipairs(hunks or {}) do
+    if h.old_count > 0 and h.new_count > 0 and h.old_count ~= h.new_count then
+      mixed[#mixed + 1] = h
+    end
+  end
+  if #mixed == 0 then
+    return
+  end
+  local ok, text = pcall(btv.await, btv.git.show(name, base.rev, { merge_base = base.merge_base }))
+  if not ok or not btv.buf.is_valid(buf) or btv.buf.changedtick(buf) ~= tick then
+    return
+  end
+  local old = model.lines_of(text)
+  for _, h in ipairs(mixed) do
+    local removed = {}
+    for i = h.old_start, h.old_start + h.old_count - 1 do
+      removed[#removed + 1] = old[i] or ""
+    end
+    local added = btv.buf.lines(buf, h.new_start - 1, h.new_start - 1 + h.new_count, false)
+    local partner = model.pair(removed, added)
+    h.kinds = {}
+    for k = 1, h.new_count do
+      h.kinds[k] = partner[k] and "changed" or "added"
+    end
+  end
+end
+
 local refresh_now = btv.async(function(buf)
   if not btv.buf.is_valid(buf) then
     forget(buf) -- a late refresh of a buffer already gone: keep nothing for it
@@ -105,12 +148,19 @@ local refresh_now = btv.async(function(buf)
     return
   end
   local base = status.base()
+  local tick = btv.buf.changedtick(buf)
   local ok, res = pcall(
     btv.await,
     btv.git.diff_file(name, name, { rev = base.rev, merge_base = base.merge_base, buf = buf })
   )
   if state[buf] ~= s or s.seq ~= seq then
     return -- overtaken by a newer refresh, or the buffer is gone
+  end
+  if ok and not res.ignored then
+    classify(buf, name, base, res.hunks, tick)
+    if state[buf] ~= s or s.seq ~= seq then
+      return
+    end
   end
   if ok then
     -- A git-ignored file (build output, a local `.env`) is not part of the repository's
@@ -257,12 +307,15 @@ function M.marks(hunks, top, bot, opts)
         mark(below, "-", "GitChangesDeleteSign")
       end
     else
-      local add = h.old_count == 0
       -- Only the rows on screen: a huge hunk (a whole untracked file) costs a screenful.
       local first = math.max(h.new_start - 1, top)
       local last = math.min(h.new_start + h.new_count - 2, bot)
       for r = first, last do
-        if add then
+        -- Which kind this new line is: `classify`'s pairing when it ran; else, by
+        -- position, as many changed lines as the hunk removed, and the rest added.
+        local k = r - (h.new_start - 1) + 1
+        local kind = h.kinds and h.kinds[k] or (k <= h.old_count and "changed" or "added")
+        if kind == "added" then
           mark(r, "+", "GitChangesAddSign", "GitChangesAddLine")
         else
           mark(r, "~", "GitChangesChangeSign", "GitChangesChangeLine")

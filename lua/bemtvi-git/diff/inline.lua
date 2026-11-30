@@ -260,35 +260,57 @@ function M.tokens(line)
   return out
 end
 
--- `similarity(a, b)` -> how alike two lines are, from 0 to 1: the share of their
--- non-space tokens they have in common, counted with repeats (`2 * shared / (#a + #b)`).
--- Two blank lines are alike (1). Cheap: a count, no LCS, so a hunk can compare every
--- removed line with every added one. `a` and `b` are lines, or `tokens` of them.
-function M.similarity(a, b)
-  local ta = type(a) == "string" and M.tokens(a) or a
-  local tb = type(b) == "string" and M.tokens(b) or b
-  local bag, na, nb = {}, 0, 0
-  for _, t in ipairs(ta) do
+-- `profile(line)` -> what `similarity` compares a line by, computed once per line: its
+-- non-space tokens and its character pairs (bigrams), each as a bag with its size.
+function M.profile(line)
+  local words, nwords = {}, 0
+  for _, t in ipairs(M.tokens(line)) do
     if t.kind ~= "space" then
-      bag[t.text] = (bag[t.text] or 0) + 1
-      na = na + 1
+      words[t.text] = (words[t.text] or 0) + 1
+      nwords = nwords + 1
     end
+  end
+  local pairs_, npairs = {}, 0
+  local chars = chars_of(line, char_starts(line))
+  for k = 1, #chars - 1 do
+    local bigram = chars[k] .. chars[k + 1]
+    pairs_[bigram] = (pairs_[bigram] or 0) + 1
+    npairs = npairs + 1
+  end
+  return { words = words, nwords = nwords, pairs = pairs_, npairs = npairs }
+end
+
+-- The Dice coefficient of two bags: `2 * shared / (na + nb)`, shared counted with repeats.
+local function dice(a, na, b, nb)
+  if na + nb == 0 then
+    return nil
   end
   local shared = 0
-  for _, t in ipairs(tb) do
-    if t.kind ~= "space" then
-      nb = nb + 1
-      local left = bag[t.text]
-      if left and left > 0 then
-        bag[t.text] = left - 1
-        shared = shared + 1
-      end
+  for k, n in pairs(a) do
+    local m = b[k]
+    if m then
+      shared = shared + math.min(n, m)
     end
   end
-  if na + nb == 0 then
+  return 2 * shared / (na + nb)
+end
+
+-- `similarity(a, b)` -> how alike two lines are, from 0 to 1: the higher of the share of
+-- their non-space tokens they have in common and the share of their character pairs. The
+-- tokens tell two edits of a long line apart; the character pairs catch an edit within a
+-- word, which shares no whole word with its old self (`one` -> `ne`), while two different
+-- words share none (`hello` and `one`). Two blank lines are alike (1). Cheap: counts, no
+-- LCS, so a hunk can compare every removed line with every added one. `a` and `b` are
+-- lines, or their `profile`.
+function M.similarity(a, b)
+  local pa = type(a) == "string" and M.profile(a) or a
+  local pb = type(b) == "string" and M.profile(b) or b
+  local w = dice(pa.words, pa.nwords, pb.words, pb.nwords)
+  local c = dice(pa.pairs, pa.npairs, pb.pairs, pb.npairs)
+  if w == nil and c == nil then
     return 1
   end
-  return 2 * shared / (na + nb)
+  return math.max(w or 0, c or 0)
 end
 
 -- Join spans with only a space or one punctuation character between them, so a phrase

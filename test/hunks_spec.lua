@@ -278,6 +278,16 @@ btv.test.describe("change marks", function()
     expect_marks(t, { "~#", ".." }, "the edited line only")
   end)
 
+  btv.test.it("tell an added line from the changed line it follows", function(t)
+    open_repo_file(t)
+    -- Edit b, then add two lines after it: one hunk of 1 removed, 3 added.
+    t:feed("jcwB!<Esc>onew one<Esc>onew two<Esc>")
+    expect_marks(t, { "..", "~#", "+#", "+#", "..", "..", ".." }, "B! changed, the rest added")
+    -- A line added above an edited one: the edited line is the changed one.
+    t:feed("6Gccd!<Esc>Oabove<Esc>")
+    expect_marks(t, { "..", "~#", "+#", "+#", "..", "+#", "~#", ".." }, "above added, d! changed")
+  end)
+
   btv.test.it("diff a buffer without reading its lines into Lua", function(t)
     open_repo_file(t)
     local reads = 0

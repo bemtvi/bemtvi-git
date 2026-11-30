@@ -39,10 +39,10 @@ local function pair_lines(deleted, added)
   end
   local toks_d, toks_a = {}, {}
   for i, l in ipairs(deleted) do
-    toks_d[i] = inline.tokens(l.text)
+    toks_d[i] = inline.profile(l.text)
   end
   for j, l in ipairs(added) do
-    toks_a[j] = inline.tokens(l.text)
+    toks_a[j] = inline.profile(l.text)
   end
   local function link(d, a, weak)
     d.pair, a.pair = a, d
@@ -110,6 +110,26 @@ function M.lines_of(text)
   end
   for line in (text:gsub("\r\n", "\n"):gsub("\n$", "") .. "\n"):gmatch("(.-)\n") do
     out[#out + 1] = line
+  end
+  return out
+end
+
+-- `pair(old, new)` -> for each of `new` (a hunk's added lines, as text), the index of
+-- the line of `old` (its removed lines) it pairs with, or nil for a line that was added
+-- outright: the pairing `build` and the side-by-side layouts use, so the change marks in
+-- a buffer agree with the views on which lines changed and which were added.
+function M.pair(old, new)
+  local deleted, added = {}, {}
+  for i, text in ipairs(old) do
+    deleted[i] = { text = text, i = i }
+  end
+  for j, text in ipairs(new) do
+    added[j] = { text = text }
+  end
+  pair_lines(deleted, added)
+  local out = {}
+  for j, a in ipairs(added) do
+    out[j] = a.pair and a.pair.i or nil
   end
   return out
 end
