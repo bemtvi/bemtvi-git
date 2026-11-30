@@ -49,7 +49,7 @@
 --                             `conflict 1 resolved, 4 open` below
 --      type `]c`              see: conflict 2, where ours is empty and theirs adds a class
 --      type `ct`              see: theirs written in; its `========` line is text, kept
---      type `cu`              see: conflict 2's markers back
+--      type `u`               see: conflict 2's markers back
 --      type `q`               see: the view closes; `:e!` to drop the choices (in a real
 --                             merge you'd `:w` and `git add` instead)
 --

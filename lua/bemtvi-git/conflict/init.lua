@@ -3,7 +3,7 @@
 -- editor; here the result is the file's own buffer.
 --
 -- The conflicts come from git's markers in the buffer. Choosing a side for one replaces
--- its marker block in the buffer with the chosen lines, as typing them would; `cu` puts
+-- its marker block in the buffer with the chosen lines, as typing them would; `u` puts
 -- the block back. Nothing is saved or staged: `:w` and `git add` stay the user's. The
 -- panes show what the buffer holds, and if the buffer is edited some other way, the
 -- conflicts are read from it again.
@@ -48,7 +48,7 @@ local CHOICES = {
   { name = "theirs", key = "ct", label = "Take theirs" },
   { name = "both", key = "cb", label = "Take both, ours first" },
   { name = "both_theirs_first", key = "cB", label = "Take both, theirs first" },
-  { name = "undo", key = "cu", label = "Undo the choice" },
+  { name = "undo", key = "u", label = "Undo the choice" },
 }
 
 local PANE_NAMES = { "ours", "theirs", "result" }
@@ -62,6 +62,8 @@ local state = {
   file = nil,
   segments = nil,
   choices = {},
+  -- The conflicts resolved, in the order they were: what `u` undoes off the conflicts.
+  order = {},
   -- The buffer's lines as the conflict view last wrote or read them, to tell an edit
   -- made some other way.
   expected = nil,
@@ -280,7 +282,7 @@ local function forget()
   end
   state.views, state.panes, state.segments = {}, nil, nil
   state.buf, state.file, state.expected, state.syntax = nil, nil, nil, nil
-  state.choices, state.active, state.shown = {}, false, false
+  state.choices, state.active, state.shown, state.order = {}, false, false, {}
 end
 
 -- Three panes are one thing: closing one closes them all.
@@ -416,6 +418,7 @@ local function reread_if_edited()
     return true
   end
   state.segments, state.choices, state.expected = segments, {}, lines
+  state.order = {}
   state.generation = state.generation + 1
   state.syntax = nil
   btv.notify(PREFIX .. "the file changed; its conflicts were read again", btv.log.levels.INFO)
@@ -435,10 +438,20 @@ local function open_count()
   return n
 end
 
+-- Drop conflict `index` from the order of choices.
+local function forget_choice(index)
+  for k = #state.order, 1, -1 do
+    if state.order[k] == index then
+      table.remove(state.order, k)
+    end
+  end
+end
+
 -- `choose(name)`: resolve the conflict under the cursor with `"ours"`, `"theirs"`,
--- `"both"` or `"both_theirs_first"`, or `"undo"` its choice. The buffer's block is
+-- `"both"` or `"both_theirs_first"`, or `"undo"` a choice. The buffer's block is
 -- replaced, and the panes follow. A resolved conflict can only be undone, and an open
--- one only chosen.
+-- one only chosen. `"undo"` (`u`) undoes the conflict under the cursor when it is
+-- resolved, and otherwise the last choice made, moving the cursor to it.
 function M.choose(name)
   if not state.segments then
     fail("no conflict view open")
@@ -449,14 +462,20 @@ function M.choose(name)
   local win = btv.win.current()
   local row = cursor_row(win)
   local region, index = region_at(row)
+  if name == "undo" and not (region and region.resolved) then
+    index = state.order[#state.order]
+    if not index then
+      btv.echo("no choice to undo")
+      return
+    end
+    region = state.panes.regions[index]
+  end
   if not region then
     btv.echo("no conflict here")
     return
   end
-  if (name == "undo") ~= region.resolved then
-    btv.echo(
-      region.resolved and "this conflict is resolved: cu undoes it first" or "nothing to undo here"
-    )
+  if name ~= "undo" and region.resolved then
+    btv.echo("this conflict is resolved: u undoes it first")
     return
   end
   if name ~= "undo" and not model.CHOICES[name] then
@@ -464,6 +483,10 @@ function M.choose(name)
   end
   local first, count = model.span(state.segments, state.choices, index)
   state.choices[index] = name ~= "undo" and name or nil
+  forget_choice(index)
+  if name ~= "undo" then
+    state.order[#state.order + 1] = index
+  end
   local c = model.conflicts(state.segments)[index]
   local lines = state.choices[index] and model.CHOICES[name](c) or c.raw
   state.expected = model.result(state.segments, state.choices)

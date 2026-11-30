@@ -194,7 +194,8 @@ and the result shows it:
     ct          take theirs
     cb          take both, ours first
     cB          take both, theirs first
-    cu          undo the choice: the marker block is back in the buffer
+    u           undo the choice of the conflict under the cursor (the marker block is back in
+                the buffer), or, off a resolved conflict, the last choice made
     ]c  [c      next / previous conflict still open
     <CR>        close the view and go to this line in the file
     q           close the view (every pane, and its tab)

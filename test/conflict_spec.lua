@@ -73,7 +73,7 @@ btv.test.describe(":GitConflict", function()
     expect(d.line_bg ~= nil).to_equal(true)
   end)
 
-  btv.test.it("co / ct / cb write the choice into the buffer, cu takes it back", function(t)
+  btv.test.it("co / ct / cb write the choice into the buffer, u takes it back", function(t)
     local path, buf = conflicted(t)
     t:cmd("GitConflict")
     t:wait_for(shown)
@@ -90,9 +90,9 @@ btv.test.describe(":GitConflict", function()
     -- A resolved conflict can only be undone.
     t:feed("ct")
     t:wait_for(function()
-      return t:message() == "this conflict is resolved: cu undoes it first"
+      return t:message() == "this conflict is resolved: u undoes it first"
     end)
-    t:feed("cu")
+    t:feed("u")
     t:wait_for(function()
       return btv.buf.lines(buf, 0, 2, false)[2] == "<<<<<<< HEAD"
     end)
@@ -111,6 +111,32 @@ btv.test.describe(":GitConflict", function()
     expect(btv.bo[buf].modified).to_equal(true)
     local disk = btv.await(btv.fs.read_text(path))
     expect(disk:find("<<<<<<< HEAD", 1, true) ~= nil).to_equal(true)
+  end)
+
+  btv.test.it("u off a resolved conflict undoes the last choice, and goes there", function(t)
+    local _, buf = conflicted(t)
+    t:cmd("GitConflict")
+    t:wait_for(shown)
+    t:feed("co")
+    t:wait_for(function()
+      local s = shown()
+      return s and s.choices[1] == "ours"
+    end)
+    -- On the second, still open, conflict: u takes back the first one's choice.
+    t:feed("]c")
+    t:wait_for(function()
+      return row() == conflict.state().regions[2].first
+    end)
+    t:feed("u")
+    t:wait_for(function()
+      return btv.buf.lines(buf, 0, 2, false)[2] == "<<<<<<< HEAD"
+        and row() == conflict.state().regions[1].first
+    end)
+    expect(t:message()).to_equal("conflict 1 is open again, 2 open")
+    t:feed("u")
+    t:wait_for(function()
+      return t:message() == "no choice to undo"
+    end)
   end)
 
   btv.test.it("]c and [c visit only the open conflicts, and say when there are none", function(t)

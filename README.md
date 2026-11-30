@@ -10,7 +10,7 @@ you choose, per workspace if you like.
 - **`:GitDiffSplit`** — edit the buffer with the file at the base beside it, lined up row for
   row like vimdiff, following your edits.
 - **`:GitConflict`** — a conflicted file's two sides over the result; `co` / `ct` / `cb` write a
-  choice into the buffer, `cu` takes it back.
+  choice into the buffer, `u` takes it back.
 - **`:GitBlame`** and **`:GitShow`** — who last changed each line, headed by commit in the gutter;
   a file as any revision has it.
 - **Change marks** — every buffer's added, changed and removed lines in the gutter and as a line

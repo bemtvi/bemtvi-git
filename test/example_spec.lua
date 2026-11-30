@@ -111,7 +111,7 @@ btv.test.describe("examples/init.lua", function()
     end, { tries = 300, interval = 10, message = "q didn't close the diff" })
   end)
 
-  btv.test.it("5: <Space>gx on examples/conflict.py: co, ]c, ct, cu and q", function(t)
+  btv.test.it("5: <Space>gx on examples/conflict.py: co, ]c, ct, u and q", function(t)
     local conflict = require("bemtvi-git.conflict")
     local path = btv.utils.joinpath(root, "examples", "conflict.py")
     t:cmd("edit " .. path)
@@ -165,10 +165,10 @@ btv.test.describe("examples/init.lua", function()
     expect(file_has(">>>>>>>> so they are this docstring's text, not the end of the conflict")).to_be(
       true
     )
-    t:feed("cu")
+    t:feed("u")
     t:wait_for(function()
       return open_markers() == 4 and t:message() == "conflict 2 is open again, 4 open"
-    end, { tries = 300, interval = 10, message = "cu didn't put the markers back" })
+    end, { tries = 300, interval = 10, message = "u didn't put the markers back" })
     t:feed("q")
     t:wait_for(function()
       return conflict.state() == nil
