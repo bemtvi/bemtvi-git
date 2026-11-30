@@ -52,6 +52,7 @@ local OPTS = {
   change_lines = "boolean",
   untracked_changes = "boolean",
   change_keys = "boolean",
+  keymaps = "boolean",
   diff_all_place = "string",
   diff_layout = "string",
   diff_context = "number",
@@ -93,6 +94,43 @@ local function map_change_keys(on)
   keys_mapped = on
 end
 
+-- The recommended keys `setup{ keymaps = true }` maps in Normal mode: `{ lhs, command,
+-- description }`. `<leader>` is read when they are mapped, so set `mapleader` first.
+M.KEYMAPS = {
+  { "<leader>gc", "GitChanges", "changed files" },
+  { "<leader>ga", "GitDiffAll", "every changed file's diff" },
+  { "<leader>gd", "GitDiff", "this file's diff" },
+  { "<leader>gs", "GitDiffSplit", "edit beside the base" },
+  { "<leader>gx", "GitConflict", "resolve this file's conflicts" },
+  { "<leader>gl", "GitBlame", "blame this file" },
+}
+
+-- The `<leader>` keys as mapped (expanded with the leader of that moment), to take back.
+local leader_mapped = nil
+
+local function map_leader_keys(on)
+  if leader_mapped then
+    for _, lhs in ipairs(leader_mapped) do
+      pcall(btv.keymap.del, "n", lhs)
+    end
+    leader_mapped = nil
+  end
+  if not on then
+    return
+  end
+  leader_mapped = {}
+  local leader = btv.g.mapleader or "\\"
+  for _, k in ipairs(M.KEYMAPS) do
+    local lhs = k[1]:gsub("<[Ll]eader>", function()
+      return leader
+    end)
+    btv.keymap.set("n", lhs, function()
+      btv.cmd(k[2])
+    end, { desc = "git: " .. k[3] })
+    leader_mapped[#leader_mapped + 1] = lhs
+  end
+end
+
 -- The base moved: the change marks and an open diff follow it.
 local function base_changed()
   hunks.refresh_all()
@@ -110,6 +148,7 @@ end
 -- opts.change_lines   default for git.change_lines   (default true)
 -- opts.untracked_changes  default for git.untracked_changes  (default true)
 -- opts.change_keys    map ]c / [c to the next / previous change (default true)
+-- opts.keymaps        map the recommended <leader>g… keys (default false; see M.KEYMAPS)
 -- opts.diff_all_place default for git.diff_all_place (default "right")
 -- opts.diff_layout    default for git.diff_layout    (default "unified")
 -- opts.diff_context   default for git.diff_context   (default 3)
@@ -214,6 +253,7 @@ function M.setup(opts)
     hunks.go("prev")
   end, { desc = "Go to the previous changed line against the git diff base" })
   map_change_keys(opts.change_keys ~= false)
+  map_leader_keys(opts.keymaps == true)
   btv.command("GitDiff", function(args)
     -- In a diff pane, no argument is the diffed file again (against the current base).
     local file = args.args ~= "" and args.args

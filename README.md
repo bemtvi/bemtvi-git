@@ -34,7 +34,8 @@ btv.plugins({
 ```
 
 then `:PluginSync`. It sets itself up on load; `require("bemtvi-git").setup({ base = "main" })`
-changes the defaults.
+changes the defaults, and `setup({ keymaps = true })` maps the recommended `<leader>g…` keys
+(`gc` changed files, `ga` all diffs, `gd` diff, `gs` split, `gx` conflicts, `gl` blame).
 
 ## Documentation
 

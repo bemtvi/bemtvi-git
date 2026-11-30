@@ -14,6 +14,13 @@ local function sign(t, row)
 end
 
 btv.test.describe("examples/init.lua", function()
+  -- The example's `setup({ keymaps = true })` maps its <Space>g… keys, but every spec file
+  -- is sourced before any test runs, and the later ones call `setup({})`, which takes them
+  -- back. Each test here starts from the example's setup again (the baseline puts the
+  -- global maps back for the other files).
+  btv.test.before_each(function()
+    require("bemtvi-git").setup({ keymaps = true })
+  end)
   -- The conflict sample is a file of this repo: whatever a step did to it stays in its
   -- buffer only, which goes, so later spec files don't see it on screen.
   btv.test.after_each(function(t)

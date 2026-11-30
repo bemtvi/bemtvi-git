@@ -82,29 +82,13 @@ btv.plugins({
     name = "bemtvi-git",
     dir = btv.expand("<sfile>:p:h:h"), -- the repo root (this file's grandparent dir)
     config = function()
-      require("bemtvi-git").setup({})
+      require("bemtvi-git").setup({ keymaps = true })
     end,
   },
 })
 
-btv.keymap.set("n", "<leader>gc", function()
-  require("bemtvi-git").pick()
-end, { desc = "bemtvi-git: changed files" })
-btv.keymap.set("n", "<leader>gd", function()
-  btv.cmd("GitDiff")
-end, { desc = "bemtvi-git: this file's diff" })
-btv.keymap.set("n", "<leader>ga", function()
-  btv.cmd("GitDiffAll")
-end, { desc = "bemtvi-git: every changed file's diff" })
-btv.keymap.set("n", "<leader>gs", function()
-  btv.cmd("GitDiffSplit")
-end, { desc = "bemtvi-git: edit beside the base" })
-btv.keymap.set("n", "<leader>gx", function()
-  btv.cmd("GitConflict")
-end, { desc = "bemtvi-git: resolve this file's conflicts" })
-btv.keymap.set("n", "<leader>gl", function()
-  btv.cmd("GitBlame")
-end, { desc = "bemtvi-git: blame this file" })
+-- `keymaps = true` (in the setup above) maps the recommended keys: <Space>gc, ga, gd, gs,
+-- gx and gl. These two are the demo's own, for step 3: a base for this workspace only.
 btv.keymap.set("n", "<leader>gb", function()
   btv.wso["git.base"] = "HEAD~1"
   btv.notify("bemtvi-git: comparing against HEAD~1")

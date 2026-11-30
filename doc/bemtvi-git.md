@@ -370,6 +370,7 @@ require("bemtvi-git").setup({
   untracked_changes = true, -- default for git.untracked_changes
   change_keys = true,     -- map ]c / [c to the next / previous change
   diff_all_place = "right", -- default for git.diff_all_place
+  keymaps = false,        -- map the recommended <leader>g… keys (below)
   diff_layout = "unified",  -- default for git.diff_layout ("unified" or "side_by_side")
   diff_context = 3,       -- default for git.diff_context
 })
@@ -377,6 +378,27 @@ require("bemtvi-git").setup({
 
 A value set with `btv.o` or `btv.wso` wins over these defaults. An unknown or mistyped key is an
 error.
+
+`]c` / `[c` are mapped unless `change_keys = false`. The commands have no keys of their own unless
+you pass `keymaps = true`, which maps these in Normal mode:
+
+```
+<leader>gc    :GitChanges      the changed files
+<leader>ga    :GitDiffAll      every changed file's diff
+<leader>gd    :GitDiff         this file's diff
+<leader>gs    :GitDiffSplit    edit beside the base
+<leader>gx    :GitConflict     resolve this file's conflicts
+<leader>gl    :GitBlame        blame this file
+```
+
+`<leader>` is read when `setup()` runs, so set `btv.g.mapleader` before it. To pick your own keys
+instead, map the commands to a function or to `:Command<CR>` (bemtvi has no `<Cmd>` key):
+
+```lua
+btv.keymap.set("n", "<leader>ga", function()
+  btv.cmd("GitDiffAll")
+end, { desc = "git: all changes" })
+```
 
 Loaded lazily (a `btv.plugins` spec with `cmd = "GitChanges"`, say), the plugin marks the buffers
 already on screen as soon as it loads; the others get their marks when you show them.

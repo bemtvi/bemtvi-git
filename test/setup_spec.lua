@@ -4,6 +4,7 @@ local expect = btv.test.expect
 
 local here = btv.utils.dirname(debug.getinfo(1, "S").source:sub(2))
 local root = btv.utils.dirname(here)
+local S = dofile(btv.utils.joinpath(here, "support.lua"))
 
 btv.test.describe("setup", function()
   btv.test.it("defines the diff-base options with their defaults", function()
@@ -51,6 +52,44 @@ btv.test.describe("setup", function()
     require("bemtvi-git").setup({})
     expect(mapped()).to_equal({ "[c", "]c" })
   end)
+
+  btv.test.it(
+    "maps the recommended <leader> keys with keymaps = true, and takes them back",
+    function(t)
+      local function ours()
+        local out = {}
+        for _, m in ipairs(t:keymaps("n")) do
+          if (m.desc or ""):find("^git: ") then
+            out[#out + 1] = m.lhs
+          end
+        end
+        table.sort(out)
+        return out
+      end
+      local leader = btv.g.mapleader
+      btv.g.mapleader = " "
+      local ok, err = pcall(function()
+        require("bemtvi-git").setup({})
+        expect(ours()).to_equal({})
+        require("bemtvi-git").setup({ keymaps = true })
+        expect(ours()).to_equal({ " ga", " gc", " gd", " gl", " gs", " gx" })
+        -- They run their commands: <Space>ga opens the all-changes view.
+        local dir = S.repo()
+        S.write(dir, "f.txt", "x\n")
+        t:cmd("cd " .. dir)
+        t:feed("<Space>ga")
+        t:wait_for(function()
+          return require("bemtvi-git.diffall").state() ~= nil
+        end, { tries = 300, interval = 10, message = "<Space>ga didn't open :GitDiffAll" })
+        require("bemtvi-git.diffall").close()
+        require("bemtvi-git").setup({})
+        expect(ours()).to_equal({})
+      end)
+      btv.g.mapleader = leader
+      require("bemtvi-git").setup({})
+      assert(ok, err)
+    end
+  )
 
   btv.test.it("keeps the user's options when the plugin/ script runs after init.lua", function()
     -- An unmanaged plugin's `plugin/` scripts are sourced after `init.lua`, so the
