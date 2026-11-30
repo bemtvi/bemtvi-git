@@ -219,6 +219,10 @@ local function paint_syntax()
         priority = PRIORITY.syntax,
       }
     end
+    for row in pairs((state.syntax[i] or {}).block or {}) do
+      marks[#marks + 1] =
+        { line = row - 1, col = 0, line_hl_group = "@markup.raw.block", priority = PRIORITY.syntax }
+    end
     if view:bufnr() then
       view:set_decor(ns_syntax, marks)
     end
@@ -235,12 +239,20 @@ local function colour()
       local out = {}
       for i = 1, 3 do
         local text, at = version_of(panes[PANE_NAMES[i]])
-        out[i] = {}
+        out[i] = { block = {} }
         if #text <= M.max_colored_bytes then
-          for _, span in ipairs(btv.await(btv.treesitter.highlight(language, text))) do
+          local spans = btv.await(btv.treesitter.highlight(language, text))
+          for _, span in ipairs(spans) do
             local row = at[span.line + 1]
             if row and span.col_end > span.col_start then
               table.insert(out[i], { row, span.col_start, span.col_end, span.group })
+            end
+          end
+          -- A fence's background is a line background, as a buffer paints it.
+          for _, l in ipairs(spans.line_bg or {}) do
+            local row = at[l + 1]
+            if row then
+              out[i].block[row] = true
             end
           end
         end

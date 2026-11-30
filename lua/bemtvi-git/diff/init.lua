@@ -188,11 +188,17 @@ local function syntax_marks(pane)
   end
   local out = {}
   for i, row in ipairs(pane) do
-    local spans
+    local spans, block
     if row.kind == "deleted" then
-      spans = state.syntax.old[row.old]
+      spans, block = state.syntax.old[row.old], state.syntax.old_bg[row.old]
     elseif row.kind then
-      spans = state.syntax.new[row.new]
+      spans, block = state.syntax.new[row.new], state.syntax.new_bg[row.new]
+    end
+    -- A fence's background is a line background, as a buffer paints it; under the
+    -- diff tint, which outranks it on a changed row.
+    if block then
+      out[#out + 1] =
+        { line = i - 1, col = 0, line_hl_group = "@markup.raw.block", priority = PRIORITY.syntax }
     end
     for _, span in ipairs(spans or {}) do
       out[#out + 1] = {
@@ -566,6 +572,14 @@ local function colour()
   if #old > M.max_colored_bytes or #new > M.max_colored_bytes then
     return
   end
+  -- The version lines (1-based) a full-line background covers (a markdown fence).
+  local function line_set(lines)
+    local out = {}
+    for _, l in ipairs(lines or {}) do
+      out[l + 1] = true
+    end
+    return out
+  end
   local function by_line(spans)
     local out = {}
     for _, span in ipairs(spans) do
@@ -584,7 +598,12 @@ local function colour()
       if generation ~= state.generation then
         return
       end
-      state.syntax = { old = by_line(old_spans), new = by_line(new_spans) }
+      state.syntax = {
+        old = by_line(old_spans),
+        new = by_line(new_spans),
+        old_bg = line_set(old_spans.line_bg),
+        new_bg = line_set(new_spans.line_bg),
+      }
       paint_syntax()
     end)()
     :catch(function(e)

@@ -225,4 +225,30 @@ btv.test.describe(":GitDiffSplit", function()
     end)
     expect(fillers(buf)).to_equal({})
   end)
+
+  btv.test.it("backs the base's code fence with a line background", function(t)
+    local dir = S.repo()
+    local path = S.write(dir, "doc.md", "intro\n```lua\nlocal x = 1\n```\n")
+    S.git(dir, "add", "doc.md")
+    S.git(dir, "commit", "-q", "-m", "doc")
+    t:cmd("edit " .. path)
+    t:feed("ggOnew<Esc>")
+    t:cmd("GitDiffSplit")
+    t:wait_for(split.state)
+    local vbuf = split.state().view:bufnr()
+    local function fenced()
+      local rows = {}
+      for _, m in ipairs(btv.buf.extmarks(vbuf, -1, 0, -1, { details = true })) do
+        if m[4].line_hl_group == "@markup.raw.block" then
+          rows[#rows + 1] = m[2] + 1
+        end
+      end
+      table.sort(rows)
+      return table.concat(rows, ",")
+    end
+    -- Base rows: a filler opposite `new`, intro, then the fence's three lines.
+    t:wait_for(function()
+      return fenced() == "3,4,5"
+    end)
+  end)
 end)

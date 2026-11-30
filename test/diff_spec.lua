@@ -348,4 +348,34 @@ btv.test.describe(":GitDiff", function()
     -- The changed characters still paint over the tint.
     expect(t:highlights(3)[2] ~= nil).to_be(true)
   end)
+
+  btv.test.it("backs a code fence with a line background, as a buffer does", function(t)
+    local dir = S.repo()
+    local path = S.write(dir, "doc.md", "intro\n\n```lua\nlocal x = 1\n```\nend\n")
+    S.git(dir, "add", "doc.md")
+    S.git(dir, "commit", "-q", "-m", "doc")
+    t:cmd("edit " .. path)
+    t:feed("ccINTRO<Esc>")
+    t:cmd("GitDiff")
+    t:wait_for(function()
+      return pane_count() == 1
+    end)
+    t:feed("a") -- every line
+    local buf = diff._views()[1]:bufnr()
+    -- The pane rows backed by the fence's line background.
+    local function fenced()
+      local rows = {}
+      for _, m in ipairs(btv.buf.extmarks(buf, -1, 0, -1, { details = true })) do
+        if m[4].line_hl_group == "@markup.raw.block" then
+          rows[#rows + 1] = m[2] + 1
+        end
+      end
+      table.sort(rows)
+      return table.concat(rows, ",")
+    end
+    -- Rows: removed intro, added INTRO, blank, the fence's three lines, end.
+    t:wait_for(function()
+      return fenced() == "4,5,6"
+    end)
+  end)
 end)

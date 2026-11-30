@@ -227,6 +227,18 @@ local function colour(text, language, rows, generation)
           }
         end
       end
+      -- A fence's background is a line background, as the buffer beside it paints it.
+      for _, l in ipairs(spans.line_bg or {}) do
+        local row = row_of_old[l + 1]
+        if row then
+          marks[#marks + 1] = {
+            line = row - 1,
+            col = 0,
+            line_hl_group = "@markup.raw.block",
+            priority = PRIORITY.syntax,
+          }
+        end
+      end
       state.view:set_decor(ns_syntax, marks)
     end)
     :catch(function(e)
