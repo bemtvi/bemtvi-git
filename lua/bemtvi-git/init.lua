@@ -49,6 +49,7 @@ local OPTS = {
   merge_base = "boolean",
   change_signs = "boolean",
   change_lines = "boolean",
+  untracked_changes = "boolean",
   diff_layout = "string",
   diff_context = "number",
 }
@@ -79,6 +80,7 @@ end
 -- opts.merge_base     default for git.merge_base     (default false)
 -- opts.change_signs   default for git.change_signs   (default true)
 -- opts.change_lines   default for git.change_lines   (default true)
+-- opts.untracked_changes  default for git.untracked_changes  (default true)
 -- opts.diff_layout    default for git.diff_layout    (default "unified")
 -- opts.diff_context   default for git.diff_context   (default 3)
 -- ```
@@ -139,6 +141,12 @@ function M.setup(opts)
     type = "boolean",
     default = opts.change_lines ~= false,
     desc = "show change marks as line backgrounds",
+    on_change = hunks.repaint,
+  })
+  btv.option.define("git.untracked_changes", {
+    type = "boolean",
+    default = opts.untracked_changes ~= false,
+    desc = "mark an untracked file's lines as added",
     on_change = hunks.repaint,
   })
 

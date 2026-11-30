@@ -51,6 +51,7 @@ btv.test.describe("change marks", function()
     btv.o["git.merge_base"] = nil
     btv.o["git.change_signs"] = nil
     btv.o["git.change_lines"] = nil
+    btv.o["git.untracked_changes"] = nil
   end)
 
   btv.test.it("follow unsaved edits: changed, added and removed lines", function(t)
@@ -419,6 +420,47 @@ btv.test.describe("change marks", function()
     t:idle()
     expect(hunks.get(t:buf())).to_be_nil()
     expect(marks(t, 2)).to_equal({ "..", ".." })
+  end)
+
+  btv.test.it("mark an untracked file all added, unless git.untracked_changes is off", function(t)
+    local dir = S.repo()
+    local path = S.write(dir, "new.txt", "x\ny\n")
+    local staged = S.write(dir, "staged.txt", "s\nt\n")
+    S.git(dir, "add", "staged.txt")
+    t:cmd("edit " .. path)
+    expect_marks(t, { "+#", "+#" }, "an untracked file is all added")
+    btv.o["git.untracked_changes"] = false
+    expect_marks(t, { "..", ".." }, "and unmarked with the option off")
+    -- A staged new file is tracked: still all added with the option off.
+    t:cmd("edit " .. staged)
+    expect_marks(t, { "+#", "+#" }, "a staged new file")
+    t:cmd("edit " .. path)
+    expect_marks(t, { "..", ".." }, "the untracked file, unmarked on return")
+    btv.o["git.untracked_changes"] = true
+    expect_marks(t, { "+#", "+#" }, "and marked again with the option back on")
+  end)
+
+  btv.test.it("mark nothing in a file inside the .git directory, and say nothing", function(t)
+    local dir = S.repo()
+    local said = {}
+    local real = btv.notify
+    btv.notify = function(msg, level, ...)
+      if type(msg) == "string" and msg:find("bemtvi-git: ", 1, true) == 1 then
+        said[#said + 1] = msg
+      end
+      return real(msg, level, ...)
+    end
+    local ok, err = pcall(function()
+      t:cmd("edit " .. S.write(dir, ".git/COMMIT_EDITMSG", "subject\n\nbody\n"))
+      t:feed("ccchanged<Esc>")
+      btv.await(btv.promise.delay(hunks.DEBOUNCE_MS * 2))
+      t:idle()
+    end)
+    btv.notify = real
+    assert(ok, err)
+    expect(said).to_equal({})
+    expect(hunks.get(t:buf())).to_be_nil()
+    expect(marks(t, 3)).to_equal({ "..", "..", ".." })
   end)
 
   btv.test.it("mark nothing in a git-ignored file", function(t)

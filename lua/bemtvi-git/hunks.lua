@@ -165,9 +165,12 @@ local refresh_now = btv.async(function(buf)
     -- changes: marking it all added would only be noise.
     s.hunks = not res.ignored and res.hunks or nil
     s.ignored = res.ignored == true
+    -- Kept either way: `git.untracked_changes` decides at paint time whether it shows.
+    s.untracked = res.untracked == true
   else
     s.hunks = nil
     s.ignored = nil
+    s.untracked = nil
     -- Outside a repository there is simply nothing to mark. Anything else (a base that
     -- does not resolve) is said, once per distinct message.
     if not (type(res) == "table" and res.code == "ENOREPO") then
@@ -228,10 +231,14 @@ function M.refresh_all()
 end
 
 -- The cached hunks of `buf` (`{ old_start, old_count, new_start, new_count }` each, the
--- `btv.git.diff_file` shape), or nil when it has none to show.
+-- `btv.git.diff_file` shape), or nil when it has none to show: an untracked file has
+-- none with `git.untracked_changes` off.
 function M.get(buf)
   local s = state[buf]
-  return s and s.hunks
+  if not s or (s.untracked and btv.o["git.untracked_changes"] == false) then
+    return nil
+  end
+  return s.hunks
 end
 
 -- Whether the plugin holds any state for `buf` (for the specs: a buffer gone from the

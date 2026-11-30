@@ -248,18 +248,21 @@ commit or checkout made in another terminal shows up when you return (a hidden b
 when you show it again). A commit made from bemtvi's own `:terminal` does not move the focus; the
 marks catch up on the next edit, write or buffer switch.
 
-A file that is not in the base (a new or untracked file) is all added lines. A git-ignored file
-(build output, a local `.env`) gets no marks, nor do a buffer with no file, a special buffer, and a
-file outside any repository. A file with old Mac line endings (`'fileformat'` is `mac`) gets none
+A file that is not in the base (a new or untracked file) is all added lines; with
+`git.untracked_changes` off, an untracked file gets no marks (a staged new file is tracked and still
+does). A git-ignored file (build output, a local `.env`) gets no marks, nor do a buffer with no
+file, a special buffer, a file outside any repository, and a file inside a `.git` directory (a
+commit message being written, `.git/config`), which git does not count as part of the worktree. A file with old Mac line endings (`'fileformat'` is `mac`) gets none
 either, and the plugin says so once: git splits lines on LF only, so to git the whole file is one
 line, and its changes would not land on the editor's rows. A file in another encoding (latin1, a
 BOM) is compared in that encoding, so only the lines you changed are marked.
 
-Turn either half off with an option:
+Turn either half off with an option, or leave untracked files unmarked:
 
 ```lua
-btv.o["git.change_signs"] = false   -- no gutter signs
-btv.o["git.change_lines"] = false   -- no line backgrounds
+btv.o["git.change_signs"] = false        -- no gutter signs
+btv.o["git.change_lines"] = false        -- no line backgrounds
+btv.o["git.untracked_changes"] = false   -- untracked files not marked as all added
 ```
 
 # Diff base
@@ -297,6 +300,7 @@ require("bemtvi-git").setup({
   merge_base = false,     -- default for git.merge_base
   change_signs = true,    -- default for git.change_signs
   change_lines = true,    -- default for git.change_lines
+  untracked_changes = true, -- default for git.untracked_changes
   diff_layout = "unified",  -- default for git.diff_layout ("unified" or "side_by_side")
   diff_context = 3,       -- default for git.diff_context
 })

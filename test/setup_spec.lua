@@ -37,10 +37,11 @@ btv.test.describe("setup", function()
     -- An unmanaged plugin's `plugin/` scripts are sourced after `init.lua`, so the
     -- user's own setup() has already run by the time the auto-setup does.
     btv.o["git.base"] = nil
-    require("bemtvi-git").setup({ base = "main", change_lines = false })
+    require("bemtvi-git").setup({ base = "main", change_lines = false, untracked_changes = false })
     dofile(btv.utils.joinpath(root, "plugin", "bemtvi-git.lua"))
     expect(btv.o["git.base"]).to_be("main")
     expect(btv.o["git.change_lines"]).to_be(false)
+    expect(btv.o["git.untracked_changes"]).to_be(false)
     require("bemtvi-git").setup({})
   end)
 end)
