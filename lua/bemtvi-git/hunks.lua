@@ -93,46 +93,38 @@ local function forget(buf)
   told[buf] = nil
 end
 
--- Which of a hunk's added lines are changed lines and which were added outright, when it
--- removed some lines and added a different number: `h.kinds[k]` for its `k`-th new line,
--- `"changed"` or `"added"`. A hunk of 1 removed and 3 added (a line edited, two added
--- after it) marks one line changed and two added, the way the diff views pair them
--- (`diff.model.pair`, by likeness), not all three changed.
+-- Which of a hunk's added lines are changed lines and which were added outright:
+-- `h.kinds[k]` for its `k`-th new line, `"changed"` or `"added"`, as the diff views pair
+-- them (`diff.model.classify`, by likeness up to the views' changed-text budget). A hunk
+-- of 1 removed and 3 added (a line edited, two added after it) marks one line changed
+-- and two added, not all three changed; and of 2 removed and 2 added, one may be an
+-- added line beside an edited one.
 --
--- It reads the hunk's old lines from the base and its new ones from the buffer: only
--- such hunks, only their lines. A hunk adding as many lines as it removed needs nothing
--- (every new line pairs). Without the text (the buffer moved on since the diff, or the
--- base can't be read), `marks` falls back to position: the first lines changed, the
--- rest added.
+-- It reads the base and the buffer only as far as that needs: nothing when every hunk
+-- pairs by position anyway (a line edited in place, lines only added or removed), else
+-- the hunks' lines up to the budget. Without the text (the buffer moved on since the
+-- diff, or the base can't be read), `marks` falls back to position: the first lines
+-- changed, the rest added.
 classify = function(buf, name, base, hunks, tick)
-  local mixed = {}
+  local needed = false
   for _, h in ipairs(hunks or {}) do
-    if h.old_count > 0 and h.new_count > 0 and h.old_count ~= h.new_count then
-      mixed[#mixed + 1] = h
+    if h.old_count > 0 and h.new_count > 0 and h.old_count * h.new_count > 1 then
+      needed = true
+      break
     end
   end
-  if #mixed == 0 then
+  if not needed then
     return
   end
   local ok, text = pcall(btv.await, btv.git.show(name, base.rev, { merge_base = base.merge_base }))
   if not ok or not btv.buf.is_valid(buf) or btv.buf.changedtick(buf) ~= tick then
     return
   end
-  -- Only the mixed hunks' lines, read in one pass that stops at the last of them: a
-  -- whole-file split would cost a big file a hitch on every settled edit.
-  local read = model.reader(text)
-  for _, h in ipairs(mixed) do
-    local removed = read(h.old_start, h.old_start + h.old_count - 1)
-    for i = #removed + 1, h.old_count do
-      removed[i] = ""
-    end
-    local added = btv.buf.lines(buf, h.new_start - 1, h.new_start - 1 + h.new_count, false)
-    local partner = model.pair(removed, added)
-    h.kinds = {}
-    for k = 1, h.new_count do
-      h.kinds[k] = partner[k] and "changed" or "added"
-    end
-  end
+  -- The base's lines in one pass that stops at the last line read: a whole-file split
+  -- would cost a big file a hitch on every settled edit.
+  model.classify(hunks, model.reader(text), function(first, last)
+    return btv.buf.lines(buf, first - 1, last, false)
+  end)
 end
 
 local refresh_now = btv.async(function(buf)

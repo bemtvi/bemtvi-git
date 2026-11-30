@@ -307,6 +307,114 @@ btv.test.describe(":GitDiff", function()
     expect(diff.state().title:find("f.txt (HEAD^ → HEAD)", 1, true) ~= nil).to_equal(true)
   end)
 
+  btv.test.it("diffs a commit that renamed the file against the old path", function(t)
+    local dir, path = open_repo_file(t)
+    S.git(dir, "mv", "f.txt", "g.txt")
+    local moved = S.write(dir, "g.txt", (TWELVE_TEXT:gsub("l3\n", "THREE\n")))
+    S.git(dir, "commit", "-q", "-am", "move and edit")
+    btv.await(diff.open({ file = moved, new_rev = "HEAD", old_file = path }))
+    -- One changed line, not twelve added.
+    expect_pane(t, 1, { "l1", "l2", "l3", "THREE", "l4", "l5", "l6", "⋯ 6 unchanged lines" })
+  end)
+
+  -- A change to every line (a reindent) is a diff with every row tinted and numbered:
+  -- a mark per row set on each open or refresh froze the editor for seconds.
+  btv.test.it("paints the rows on screen of a diff of every line, not every row", function(t)
+    local dir = S.repo()
+    local lines, moved = {}, {}
+    for i = 1, 10000 do
+      lines[i] = ("x%d = foo(%d)"):format(i, i)
+      moved[i] = "  " .. lines[i]
+    end
+    local path = S.write(dir, "big.txt", table.concat(lines, "\n") .. "\n")
+    S.git(dir, "add", "big.txt")
+    S.git(dir, "commit", "-q", "-m", "big")
+    S.write(dir, "big.txt", table.concat(moved, "\n") .. "\n")
+    local marks = 0
+    local real = btv.buf.set_extmark
+    btv.buf.set_extmark = function(...)
+      marks = marks + 1
+      return real(...)
+    end
+    local ok, err = pcall(function()
+      btv.await(diff.open({ file = path }))
+    end)
+    btv.buf.set_extmark = real
+    assert(ok, err)
+    expect(marks < 1000).to_be(true)
+    -- The rows on screen are drawn: numbers, tint and sign.
+    t:wait_for(function()
+      local d = t:decor(1)
+      return d and d.line_bg and d.sign and (d.gutter or ""):find("1", 1, true) ~= nil
+    end, { tries = 300, interval = 10 })
+  end)
+
+  btv.test.it("parses the old version once while following the buffer's edits", function(t)
+    local dir = S.repo()
+    local path = S.write(dir, "doc.md", "intro\n```lua\nlocal x = 1\n```\n")
+    S.git(dir, "add", "doc.md")
+    S.git(dir, "commit", "-q", "-m", "doc")
+    t:cmd("edit " .. path)
+    t:cmd("GitDiff")
+    t:wait_for(function()
+      return pane_count() == 1
+    end)
+    btv.await(btv.promise.delay(100)) -- the opening's own parses
+    local parsed = {}
+    local real = btv.treesitter.highlight
+    btv.treesitter.highlight = function(lang, text)
+      parsed[#parsed + 1] = text
+      return real(lang, text)
+    end
+    local ok, err = pcall(function()
+      local buf = btv.buf.list()[1]
+      for _, b in ipairs(btv.buf.list()) do
+        if btv.buf.name(b) == path then
+          buf = b
+        end
+      end
+      btv.await(btv.buf.set_lines(buf, 0, 0, false, { "one" }))
+      btv.await(diff.refresh())
+      btv.await(btv.buf.set_lines(buf, 0, 0, false, { "two" }))
+      btv.await(diff.refresh())
+      btv.await(btv.promise.delay(50))
+    end)
+    btv.treesitter.highlight = real
+    assert(ok, err)
+    -- Each refresh parses the buffer's new text; the base's is the same each time.
+    expect(#parsed).to_equal(2)
+  end)
+
+  btv.test.it("tints the change the cursor is in more strongly", function(t)
+    local dir, path = open_repo_file(t)
+    S.write(dir, "f.txt", (TWELVE_TEXT:gsub("l2\n", "TWO\n"):gsub("l11\n", "ELEVEN\n")))
+    btv.await(diff.open({ file = path, buf = false }))
+    local buf = diff._views()[1]:bufnr()
+    -- The rows with the strong tint, as "row:group".
+    local function strong()
+      local out = {}
+      for _, m in ipairs(btv.buf.extmarks(buf, -1, 0, -1, { details = true })) do
+        local g = m[4].line_hl_group
+        if g and g:find("Current$") then
+          out[#out + 1] = (m[2] + 1) .. ":" .. g
+        end
+      end
+      table.sort(out)
+      return table.concat(out, ",")
+    end
+    local want
+    t:wait_for(function()
+      -- Unified, context 3: l1, l2 (deleted), TWO, l3.. — the cursor starts on the first.
+      want = "2:GitDiffDeleteCurrent,3:GitDiffAddCurrent"
+      return strong() == want
+    end, { tries = 300, interval = 10 })
+    t:feed("]c")
+    t:wait_for(function()
+      local s = strong()
+      return s ~= want and s:find("GitDiffAddCurrent", 1, true) ~= nil and not s:find("^2:")
+    end, { tries = 300, interval = 10 })
+  end)
+
   btv.test.it("lets the diff tint show through code that has its own background", function(t)
     -- Inline code with a background, as many themes give markdown's `code`. bemtvi
     -- paints a line background over the background of a span below it in priority,

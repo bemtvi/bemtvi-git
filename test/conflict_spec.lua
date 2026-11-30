@@ -184,6 +184,40 @@ btv.test.describe(":GitConflict", function()
     end)
   end)
 
+  btv.test.it("reads the buffer once a burst of edits settles, from the file's tab", function(t)
+    local model = require("bemtvi-git.conflict.model")
+    local _, buf = conflicted(t)
+    t:cmd("GitConflict")
+    t:wait_for(shown)
+    t:cmd("tabprevious")
+    t:wait_for(function()
+      return btv.buf.current() == buf
+    end)
+    local real = model.parse
+    local parses = 0
+    model.parse = function(...)
+      parses = parses + 1
+      return real(...)
+    end
+    local ok, err = pcall(function()
+      t:feed("G")
+      for _ = 1, 5 do
+        t:feed("Ax<Esc>")
+      end
+      -- Read again while its tab is not the one on screen.
+      t:wait_for(function()
+        local s = shown()
+        return s and s.panes[3][#s.panes[3]] == "tailxxxxx"
+      end)
+      t:idle()
+    end)
+    model.parse = real
+    if not ok then
+      error(err, 0)
+    end
+    expect(parses).to_equal(1)
+  end)
+
   btv.test.it("q closes every pane; <CR> opens the file at the result's line", function(t)
     local _, buf = conflicted(t)
     local tabs = #btv.tabpage.list()

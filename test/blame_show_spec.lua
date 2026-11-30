@@ -219,6 +219,80 @@ btv.test.describe(":GitBlame", function()
     expect(blame.state().rev).to_equal(shas[1])
   end)
 
+  btv.test.it("gb across a rename blames the file under the path it had before", function(t)
+    local dir = S.repo()
+    S.write(dir, "old.txt", "a\nb\nc\n")
+    S.git(dir, "add", "old.txt")
+    S.git(dir, "commit", "-q", "-m", "add old")
+    local first = S.git(dir, "rev-parse", "HEAD"):gsub("%s+$", "")
+    S.git(dir, "mv", "old.txt", "new.txt")
+    S.write(dir, "new.txt", "a\nB\nc\n")
+    S.git(dir, "add", "-A")
+    S.git(dir, "commit", "-q", "-m", "rename and change")
+    t:cmd("edit " .. btv.utils.joinpath(dir, "new.txt"))
+    t:cmd("GitBlame")
+    t:wait_for(blame.state)
+    -- Line 2 is the renaming commit's: before it the file was old.txt.
+    t:feed("2G")
+    t:wait_for(function()
+      return row() == 2
+    end)
+    t:feed("gb")
+    t:wait_for(function()
+      local s = blame.state()
+      return s and s.rev == first
+    end)
+    expect(blame.state().file).to_equal(btv.utils.joinpath(dir, "old.txt"))
+    expect(t:lines()).to_equal({ "a", "b", "c" })
+    -- old.txt was added by its first commit: nothing before it.
+    t:feed("gb")
+    t:wait_for(function()
+      return t:message()
+        == "old.txt was created in " .. first:sub(1, 8) .. ": there is nothing before it"
+    end)
+  end)
+
+  btv.test.it("<CR> on a renaming commit's line diffs it against the old path", function(t)
+    local dir = S.repo()
+    S.write(dir, "old.txt", "a\nb\nc\n")
+    S.git(dir, "add", "old.txt")
+    S.git(dir, "commit", "-q", "-m", "add old")
+    S.git(dir, "mv", "old.txt", "new.txt")
+    S.write(dir, "new.txt", "a\nB\nc\n")
+    S.git(dir, "add", "-A")
+    S.git(dir, "commit", "-q", "-m", "rename and change")
+    t:cmd("edit " .. btv.utils.joinpath(dir, "new.txt"))
+    t:cmd("GitBlame")
+    t:wait_for(blame.state)
+    t:feed("2G")
+    t:wait_for(function()
+      return row() == 2
+    end)
+    t:feed("<CR>")
+    -- One changed line: the old side's "b" is there, not three added lines.
+    t:wait_for(function()
+      local v = diff._views()[1]
+      return v and v:bufnr() and btv.tbl.contains(btv.buf.lines(v:bufnr(), 0, -1), "b")
+    end)
+  end)
+
+  btv.test.it(":GitBlame % and :GitDiff % take the current file", function(t)
+    local dir, path = history(t)
+    t:cmd("GitBlame %")
+    t:wait_for(function()
+      local s = blame.state()
+      return s and s.file == path
+    end)
+    blame.close()
+    t:cmd("edit " .. path)
+    t:cmd("cd " .. dir)
+    t:cmd("GitDiff %")
+    t:wait_for(function()
+      local d = diff.state()
+      return d and d.shown and d.title:find("f.txt", 1, true) ~= nil
+    end)
+  end)
+
   btv.test.it("says why a file has no blame, and q closes it", function(t)
     local dir = history(t)
     local untracked = S.write(dir, "new.txt", "x\n")
@@ -342,6 +416,18 @@ btv.test.describe(":GitShow", function()
     expect(#btv.tabpage.list()).to_equal(2)
   end)
 
+  btv.test.it("leaves a % or # in a revision as it is", function(t)
+    local dir = S.repo()
+    S.git(dir, "branch", "fix#1%")
+    S.write(dir, "mod.txt", "worktree\n")
+    t:cmd("edit " .. btv.utils.joinpath(dir, "mod.txt"))
+    t:cmd("GitShow fix#1%:mod.txt")
+    t:wait_for(function()
+      return show.state() and t:lines()[1] == "one"
+    end)
+    expect(show.state().key:find("fix#1%:", 1, true) == 1).to_equal(true)
+  end)
+
   btv.test.it("parses its argument", function()
     local root = "/r"
     expect(show.parse("", "/r/a.txt", root, "HEAD")).to_equal({ file = "/r/a.txt", rev = "HEAD" })
@@ -371,6 +457,11 @@ btv.test.describe(":GitShow", function()
     expect(show.parse("HEAD^{/fix: it}:b.txt", nil, root, "HEAD")).to_equal({
       file = "/r/b.txt",
       rev = "HEAD^{/fix: it}",
+    })
+    -- `:/text` names the newest commit whose message matches, not a staged path.
+    expect(show.parse(":/fix: it", "/r/a.txt", root, "HEAD")).to_equal({
+      file = "/r/a.txt",
+      rev = ":/fix: it",
     })
     local ok = pcall(show.parse, "", nil, root, "HEAD")
     expect(ok).to_equal(false)

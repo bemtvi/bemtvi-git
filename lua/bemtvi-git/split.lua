@@ -22,8 +22,9 @@ M.REFRESH_MS = 150
 local PREFIX = "bemtvi-git: "
 
 local ns_buf = btv.ns.create("bemtvi-git-split")
-local ns_view = btv.ns.create("bemtvi-git-split-view")
-local ns_syntax = btv.ns.create("bemtvi-git-split-syntax")
+
+-- The decor provider that paints the base's rows on screen.
+local PROVIDER = "bemtvi-git.split"
 
 -- The layers' priorities, as the diff view's.
 local PRIORITY = { syntax = 150, tint = 160, changed_text = 200 }
@@ -49,6 +50,11 @@ local state = {
   -- The left window's options before the split, to give back.
   saved = nil,
   ready = false,
+  -- The base's line-number column width.
+  width = 1,
+  -- The base's colours: `{ language, text, by_line = { [old line] = spans }, bg = {
+  -- [old line] = true } }`, kept while the base's text stays the same.
+  syntax = nil,
 }
 
 local function fail(msg)
@@ -107,47 +113,89 @@ local function view_text(rows)
   return out
 end
 
-local function view_marks(rows)
+-- The width of the base's line numbers.
+local function number_width(rows)
   local width = 1
   for _, row in ipairs(rows) do
     width = math.max(width, #tostring(row.old or 0))
   end
-  local out = {}
-  for i, row in ipairs(rows) do
-    local line = i - 1
-    if row.filler then
+  return width
+end
+
+-- The marks of a base row (`line` 0-based): its number, a filler's fill, a removed
+-- line's tint, sign and changed characters, and its colours.
+local function row_marks(out, row, line)
+  if row.filler then
+    out[#out + 1] = {
+      line,
+      0,
+      line_fill = { text = M.filler, hl_group = "NonText" },
+      priority = PRIORITY.tint,
+    }
+    return
+  end
+  out[#out + 1] = { line, 0, gutter_text = { { pad(row.old, state.width), "LineNr" } } }
+  if row.kind == "deleted" then
+    out[#out + 1] = { line, 0, line_hl_group = "GitDiffDelete", priority = PRIORITY.tint }
+    out[#out + 1] =
+      { line, 0, sign_text = "-", sign_hl_group = "GitChangesDeleteSign", priority = PRIORITY.tint }
+    for _, span in ipairs(row.spans or {}) do
       out[#out + 1] = {
-        line = line,
-        col = 0,
-        line_fill = { text = M.filler, hl_group = "NonText" },
-        priority = PRIORITY.tint,
+        line,
+        span[1],
+        end_row = line,
+        end_col = span[2],
+        hl_group = "GitDiffDeleteText",
+        priority = PRIORITY.changed_text,
       }
-    else
-      out[#out + 1] = { line = line, col = 0, gutter_text = { { pad(row.old, width), "LineNr" } } }
-      if row.kind == "deleted" then
-        out[#out + 1] =
-          { line = line, col = 0, line_hl_group = "GitDiffDelete", priority = PRIORITY.tint }
-        out[#out + 1] = {
-          line = line,
-          col = 0,
-          sign_text = "-",
-          sign_hl_group = "GitChangesDeleteSign",
-          priority = PRIORITY.tint,
-        }
-        for _, span in ipairs(row.spans or {}) do
-          out[#out + 1] = {
-            line = line,
-            col = span[1],
-            end_row = line,
-            end_col = span[2],
-            hl_group = "GitDiffDeleteText",
-            priority = PRIORITY.changed_text,
-          }
-        end
-      end
     end
   end
-  return out
+  local syntax = state.syntax
+  if syntax and row.old and row.old > 0 then
+    -- A fence's background is a line background, as the buffer beside it paints it.
+    if syntax.bg[row.old] then
+      out[#out + 1] = { line, 0, line_hl_group = "@markup.raw.block", priority = PRIORITY.syntax }
+    end
+    for _, span in ipairs(syntax.by_line[row.old] or {}) do
+      out[#out + 1] = {
+        line,
+        span[1],
+        end_row = line,
+        end_col = span[2],
+        hl_group = span[3],
+        priority = PRIORITY.syntax,
+      }
+    end
+  end
+end
+
+-- The base's rows `top`..`bot` (0-based), as the provider publishes them. The base
+-- shows every line of the file, so marks set on every row would cost a big file a
+-- mark per line on each settled edit; the rows on screen cost a screenful.
+local function paint(ctx, publish)
+  local rows = state.old
+  if not rows or not state.view or ctx.buf ~= state.view:bufnr() then
+    publish({})
+    return
+  end
+  local out = {}
+  for i = ctx.top + 1, math.min(ctx.bot + 1, #rows) do
+    row_marks(out, rows[i], i - 1)
+  end
+  publish(out)
+end
+
+-- Paint buffer `buf` (the base's), or nothing.
+local function provide(buf)
+  btv.decor.provider({ name = PROVIDER, bufs = { buf = buf and { buf } or {} }, on_range = paint })
+end
+
+-- Repaint the base's rows on screen.
+local function repaint()
+  local buf = state.view and state.view:bufnr()
+  if buf then
+    btv.decor.invalidate({ buf = buf })
+  end
 end
 
 -- The buffer's extmarks: fillers where the base has lines it doesn't, and the changed
@@ -196,50 +244,37 @@ local function paint_buffer(buf, rows)
   end
 end
 
--- The base's colours, copied from its grammar onto the rows that show its lines.
-local function colour(text, language, rows, generation)
+-- The base's colours, from its grammar, by its line. Parsed once per text of the base:
+-- an edit to the buffer leaves the base as it was, and parsing it again (on the editor
+-- tick) on every settled edit would cost a big file a hitch each time.
+local function colour(text, language)
   if not language or #text > 1024 * 1024 then
+    state.syntax = nil
     return
   end
-  local row_of_old = {}
-  for i, row in ipairs(rows) do
-    if row.old and row.old > 0 then
-      row_of_old[row.old] = i
-    end
+  local had = state.syntax
+  if had and had.language == language and had.text == text then
+    return
   end
+  local syntax = { language = language, text = text, by_line = {}, bg = {} }
+  state.syntax = syntax
   btv.treesitter
     .highlight(language, text)
     :next(function(spans)
-      if generation ~= state.generation or not state.view or not state.view:bufnr() then
+      if state.syntax ~= syntax then
         return
       end
-      local marks = {}
       for _, span in ipairs(spans) do
-        local row = row_of_old[span.line + 1]
-        if row and span.col_end > span.col_start then
-          marks[#marks + 1] = {
-            line = row - 1,
-            col = span.col_start,
-            end_row = row - 1,
-            end_col = span.col_end,
-            hl_group = "@" .. span.group,
-            priority = PRIORITY.syntax,
-          }
+        if span.col_end > span.col_start then
+          local line = span.line + 1
+          syntax.by_line[line] = syntax.by_line[line] or {}
+          table.insert(syntax.by_line[line], { span.col_start, span.col_end, "@" .. span.group })
         end
       end
-      -- A fence's background is a line background, as the buffer beside it paints it.
       for _, l in ipairs(spans.line_bg or {}) do
-        local row = row_of_old[l + 1]
-        if row then
-          marks[#marks + 1] = {
-            line = row - 1,
-            col = 0,
-            line_hl_group = "@markup.raw.block",
-            priority = PRIORITY.syntax,
-          }
-        end
+        syntax.bg[l + 1] = true
       end
-      state.view:set_decor(ns_syntax, marks)
+      repaint()
     end)
     :catch(function(e)
       btv.notify(PREFIX .. "colouring the base: " .. tostring(e), btv.log.levels.WARN)
@@ -399,9 +434,11 @@ local function render(got)
       if generation ~= state.generation then
         return
       end
-      state.view:set_decor(ns_view, view_marks(got.old))
+      state.width = number_width(got.old)
+      provide(state.view:bufnr())
+      repaint()
       paint_buffer(state.buf, got.new)
-      colour(got.old_text, btv.filetype.match(btv.buf.name(state.buf)), got.old, generation)
+      colour(got.old_text, btv.filetype.match(btv.buf.name(state.buf)))
       -- Line the base up with where the buffer is.
       local at = btv.win.call(state.left, btv.win.saveview)
       guarded(function()
@@ -434,6 +471,8 @@ function M.close()
   local buf, left, view, saved = state.buf, state.left, state.view, state.saved
   state.buf, state.left, state.view, state.saved = nil, nil, nil, nil
   state.old, state.new, state.row_of_line, state.ready = nil, nil, {}, false
+  state.syntax = nil
+  provide(nil)
   if btv.buf.is_valid(buf) then
     btv.buf.clear_namespace(buf, ns_buf, 0, -1)
   end

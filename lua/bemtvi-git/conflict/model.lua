@@ -43,8 +43,8 @@ local function marker(line, char, size)
   return nil
 end
 
--- The size of the conflict a line opens: 7 `<`, or more where the file's
--- `conflict-marker-size` asks for longer markers. nil for a line that opens none.
+-- The size of the conflict a line could open: a run of 7 or more `<`, alone or before a
+-- space. nil for a line that opens none.
 local function opening(line)
   local run = line:match("^(<<<<<<<+)") or ""
   local size = #run
@@ -54,19 +54,16 @@ local function opening(line)
   return nil
 end
 
--- `parse(lines)` -> segments: `{ common = { lines } }` and `{ conflict = { ours, base?,
--- theirs, raw, ours_label, theirs_label } }`, in order. Raises on a conflict that is
--- nested, unterminated or out of order: resolving one would write wrong lines back.
--- A `=======` outside a conflict (a setext heading) is plain text, and so are marker
--- lines of another size inside one (a recursive merge's base nests longer markers).
-function M.parse(lines)
+-- The file's conflicts read with markers of exactly `size` characters; lines with
+-- markers of any other size are text. Raises as `M.parse` does.
+local function parse_sized(lines, size)
   local out = {}
   local common = {}
-  local c, mode, size
+  local c, mode
   for i, line in ipairs(lines) do
     if not c then
-      size = opening(line)
-      if size then
+      local label = marker(line, "<", size)
+      if label then
         if #common > 0 then
           out[#out + 1] = { common = common }
           common = {}
@@ -75,7 +72,7 @@ function M.parse(lines)
           ours = {},
           theirs = {},
           raw = { line },
-          ours_label = marker(line, "<", size),
+          ours_label = label,
           first = i,
         }
         mode = "ours"
@@ -134,6 +131,40 @@ function M.parse(lines)
     out[#out + 1] = { common = common }
   end
   return out
+end
+
+-- `parse(lines)` -> segments: `{ common = { lines } }` and `{ conflict = { ours, base?,
+-- theirs, raw, ours_label, theirs_label } }`, in order. Raises on a conflict that is
+-- nested, unterminated or out of order: resolving one would write wrong lines back.
+-- A `=======` outside a conflict (a setext heading) is plain text.
+--
+-- git writes every conflict of a file with one marker size: 7, or the file's
+-- `conflict-marker-size`; a recursive merge's base nests markers 2 longer. So the
+-- markers are read at one size, the smallest the file's opening lines have that reads
+-- as whole conflicts, and marker-like lines of any other size are text: a stray
+-- `<<<<<<<<<<` (a rule in a document, a test fixture) leaves the real conflicts be.
+function M.parse(lines)
+  local sizes, seen = {}, {}
+  for _, line in ipairs(lines) do
+    local size = line:byte(1) == 60 and opening(line)
+    if size and not seen[size] then
+      seen[size] = true
+      sizes[#sizes + 1] = size
+    end
+  end
+  if #sizes == 0 then
+    return #lines > 0 and { { common = btv.list.extend({}, lines) } } or {}
+  end
+  table.sort(sizes)
+  local first_err
+  for _, size in ipairs(sizes) do
+    local ok, segments = pcall(parse_sized, lines, size)
+    if ok then
+      return segments
+    end
+    first_err = first_err or segments
+  end
+  error(first_err, 0)
 end
 
 -- The conflicts of `segments`, in order.

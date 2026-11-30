@@ -110,10 +110,14 @@ function M.open(spec)
   end)()
 end
 
--- `rev:path` split as git splits it: `:N:path` and `:path` name the index, and otherwise
--- the path is after the first colon outside braces (`HEAD^{/fix: it}:a:b` is `a:b` at
--- `HEAD^{/fix: it}`). Nil for a bare revision.
+-- `rev:path` split as git splits it: `:/text` is a bare revision (the newest commit
+-- whose message matches, colons and all), `:N:path` and `:path` name the index, and
+-- otherwise the path is after the first colon outside braces (`HEAD^{/fix: it}:a:b` is
+-- `a:b` at `HEAD^{/fix: it}`). Nil for a bare revision.
 local function split(arg)
+  if arg:sub(1, 2) == ":/" then
+    return nil
+  end
   local stage, staged = arg:match("^:(%d):(.*)$")
   if stage then
     return ":" .. stage, staged
@@ -137,7 +141,7 @@ end
 
 -- `parse(arg, current)` -> `{ file, rev }` for `:GitShow`'s argument: `rev:path` (the
 -- path repo-relative, as git spells it, or `./`-relative to the working directory), a
--- bare `rev` (the current file at it), or nothing (the current file at `default_rev`,
+-- bare `rev` (the current file at it; `:/text` is one), or nothing (the current file at `default_rev`,
 -- or at its merge base with `HEAD` when `merge_base` is true: the diff base). `root` is
 -- the repository's root, `current` the current buffer's file.
 function M.parse(arg, current, root, default_rev, merge_base)

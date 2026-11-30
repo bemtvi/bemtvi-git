@@ -310,6 +310,14 @@ btv.test.describe("change marks", function()
     expect_marks(t, { "..", "~#", "+#", "+#", "..", "+#", "~#", ".." }, "above added, d! changed")
   end)
 
+  btv.test.it("tell added from changed lines in a hunk that adds as many as it removes", function(t)
+    open_repo_file(t)
+    -- b, c -> "Brand new", "b!": b became b! (the views pair them), Brand new was
+    -- added before it, and c was removed. Two lines in, two out, yet one is added.
+    t:feed("2GccBrand new<Esc>jccb!<Esc>")
+    expect_marks(t, { "..", "+#", "~#", "..", ".." }, "Brand new added, b! changed")
+  end)
+
   btv.test.it("read a mixed hunk's base lines without splitting the whole base", function(t)
     -- Pairing a mixed hunk needs its few removed lines: splitting every line of the base
     -- on each settled edit costs a big file a hitch per keystroke burst.

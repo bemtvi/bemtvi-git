@@ -20,7 +20,8 @@ local ns = btv.ns.create("bemtvi-git-blame")
 
 local state = {
   view = nil,
-  -- What's shown: { file, rev, root, lines = { { sha, file, first } }, commits }.
+  -- What's shown: { file, rev, root, lines = { { sha, file, previous_file, first } },
+  -- commits }.
   shown = nil,
   generation = 0,
   -- The newest `open` asked for: an older one answering later is dropped.
@@ -169,6 +170,10 @@ function M.show_commit()
     spec.rev = false
   else
     spec.rev = c.parents[1]
+    -- A commit that renamed the file: its old side is the file under its old path.
+    if line.previous_file and line.previous_file ~= line.file then
+      spec.old_file = path_of(line.previous_file)
+    end
   end
   return require("bemtvi-git.diff").open(spec):catch(function(e)
     btv.notify(said(e), btv.log.levels.ERROR)
@@ -176,8 +181,9 @@ function M.show_commit()
 end
 
 -- `blame_parent()`: blame the file as it was just before the commit under the cursor
--- (at its first parent, under the path it had there). A commit that created the file,
--- or the first commit, has nothing before it, and that is said.
+-- (at its first parent, under the path it had there: a commit that renamed the file
+-- blames it under its old name). A commit that created the file, or the first commit,
+-- has nothing before it, and that is said.
 function M.blame_parent()
   local line = here()
   if not line then
@@ -188,29 +194,15 @@ function M.blame_parent()
     btv.echo(line.sha:sub(1, 8) .. " is the first commit: there is nothing before it")
     return
   end
-  local file = path_of(line.file)
-  local parent = c.parents[1]
-  return btv
-    .async(function()
-      -- A commit that created the file has no version of it before.
-      local ok, err = pcall(btv.await, btv.git.show(file, parent))
-      if not ok then
-        if type(err) == "table" and err.code == "ENOENT" then
-          btv.echo(
-            ("%s was created in %s: there is nothing before it"):format(
-              line.file,
-              line.sha:sub(1, 8)
-            )
-          )
-          return
-        end
-        fail(type(err) == "table" and (err.message or err.code) or tostring(err))
-      end
-      btv.await(M.open({ file = file, rev = parent }))
-    end)()
-    :catch(function(e)
-      btv.notify(said(e), btv.log.levels.ERROR)
-    end)
+  if not line.previous_file then
+    btv.echo(
+      ("%s was created in %s: there is nothing before it"):format(line.file, line.sha:sub(1, 8))
+    )
+    return
+  end
+  return M.open({ file = path_of(line.previous_file), rev = c.parents[1] }):catch(function(e)
+    btv.notify(said(e), btv.log.levels.ERROR)
+  end)
 end
 
 local function forget()
@@ -255,21 +247,26 @@ function M.open(spec)
       return
     end
     if not ok then
-      fail(type(blame) == "table" and (blame.message or blame.code) or tostring(blame))
+      fail(said(blame))
     end
     local found, repo = pcall(btv.await, btv.git.discover(file))
-    if not found then
-      fail(type(repo) == "table" and (repo.message or repo.code) or tostring(repo))
-    end
-    local root = repo.root
     if request ~= state.request then
       return
     end
+    if not found then
+      fail(said(repo))
+    end
+    local root = repo.root
     local text = model.lines_of(blame.text)
     local lines = {}
     for _, e in ipairs(blame.entries) do
       for i = 0, e.count - 1 do
-        lines[e.start + i] = { sha = e.sha, file = e.file, first = i == 0 }
+        lines[e.start + i] = {
+          sha = e.sha,
+          file = e.file,
+          previous_file = e.previous_file,
+          first = i == 0,
+        }
       end
     end
     M.close()

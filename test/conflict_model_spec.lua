@@ -78,6 +78,40 @@ btv.test.describe("conflict model", function()
     expect(c.theirs_label).to_equal("b")
   end)
 
+  btv.test.it(
+    "leaves a longer marker-like line alone in a file of 7-character conflicts",
+    function()
+      -- A markdown rule or a test fixture: text, not a conflict that never ends.
+      local segs = model.parse({
+        "<<<<<<<<<<",
+        "note",
+        "<<<<<<< HEAD",
+        "x",
+        "=======",
+        "y",
+        ">>>>>>> b",
+      })
+      expect(#segs).to_equal(2)
+      expect(segs[1].common).to_equal({ "<<<<<<<<<<", "note" })
+      expect(segs[2].conflict.ours).to_equal({ "x" })
+      expect(segs[2].conflict.theirs).to_equal({ "y" })
+    end
+  )
+
+  btv.test.it("reads conflict-marker-size markers past a 7-character line in the text", function()
+    local segs = model.parse({
+      "<<<<<<< not a conflict",
+      "<<<<<<<<< HEAD",
+      "x",
+      "=========",
+      "y",
+      ">>>>>>>>> b",
+    })
+    expect(#segs).to_equal(2)
+    expect(segs[1].common).to_equal({ "<<<<<<< not a conflict" })
+    expect(segs[2].conflict.theirs_label).to_equal("b")
+  end)
+
   btv.test.it("keeps a recursive merge's longer inner markers in the base", function()
     local segs = model.parse({
       "<<<<<<< a",

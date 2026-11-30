@@ -55,6 +55,10 @@ editor area (`<C-t>` / `<C-x>` / `<C-v>` in a tab or split, as in every picker),
 its diff instead (for a conflicted file, its conflict view). The picker lists
 the repository that contains the editor's working directory (`:pwd`).
 
+`:GitDiff` and `:GitBlame` take a file name as `:edit` does, so `%` is this buffer's file and `#`
+the alternate one. `:GitShow` takes a revision, which may hold a `%` or `#` (a branch named
+`fix#12`), so it expands neither.
+
 # Diff view
 
 `:GitDiff` opens the diff of the current buffer's file (or of `[file]`) in a new tab. The new side is
@@ -170,12 +174,14 @@ A resolved conflict can only be undone, and an open one only chosen; the right-c
 same choices, greyed out where they don't apply. The conflict under the cursor stands out across
 the panes. When the last one is resolved, the message line says so. Nothing is saved or staged:
 write the file and `git add` it yourself. If you edit the buffer some other way while the view is
-open, its conflicts are read from the buffer again.
+open, its conflicts are read from the buffer again once the edits settle.
 
-The diff3 style's base section (`|||||||`) is read and left out of the panes. Markers longer than
-seven characters, which git writes for a file given a `conflict-marker-size` attribute, are read
-too; inside a conflict, only markers of its own length count. A marker that is nested,
-unterminated or out of order is an error naming its line, rather than a guess.
+The diff3 style's base section (`|||||||`) is read and left out of the panes. git writes all of a
+file's markers one length: seven characters, or the file's `conflict-marker-size` attribute. The
+markers are read at the shortest length the file opens a conflict with that reads as whole
+conflicts, and marker-like lines of any other length are text: a stray `<<<<<<<<<<` line leaves the
+real conflicts be, and so do the longer inner markers of a recursive merge. A marker that is
+nested, unterminated or out of order is an error naming its line, rather than a guess.
 
 # Blame
 
@@ -199,8 +205,9 @@ q           close the blame
 ```
 
 Only committed lines are blamed: unsaved edits and uncommitted changes in the file are not part of
-it. `gb` on a line of the commit that created the file (or of the first commit) says there is
-nothing before it.
+it. `gb` follows a rename: on a line of the commit that renamed the file, it blames the file under
+the name it had before. On a line of the commit that created the file (or of the first commit) it
+says there is nothing before it.
 
 # Show a file at a revision
 
@@ -363,6 +370,8 @@ rev         the old side's revision (default: the diff base)
 merge_base  compare against the merge base of rev and HEAD
 new_rev     diff the file at this revision instead of the working copy; the old
             side then defaults to its first parent (new_rev^)
+old_file    with new_rev: the old side is this file (an absolute path), for a
+            commit that renamed it
 ```
 
 Each file in `list()` is `{ rel, path, index, worktree, orig, kind, mtime, dir }`: `path` is

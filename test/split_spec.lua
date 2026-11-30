@@ -268,6 +268,67 @@ btv.test.describe(":GitDiffSplit", function()
     end)
   end)
 
+  -- The base shows every line of the file, so painting each of its rows on every settled
+  -- edit cost a big file seconds: its numbers, tints and colours are drawn for the rows
+  -- on screen.
+  btv.test.it("paints the rows on screen of a big base, not every row", function(t)
+    local _, buf = open_file(t, 20000)
+    t:feed("3Gdd")
+    t:cmd("GitDiffSplit")
+    t:wait_for(split.state, { tries = 400, interval = 10 })
+    local marks = 0
+    local real = btv.buf.set_extmark
+    btv.buf.set_extmark = function(...)
+      marks = marks + 1
+      return real(...)
+    end
+    local ok, err = pcall(function()
+      t:feed("ggccchanged<Esc>")
+      btv.await(split.refresh())
+    end)
+    btv.buf.set_extmark = real
+    assert(ok, err)
+    expect(marks < 1000).to_be(true)
+    -- And the rows on screen are drawn: numbers, and the removed line's tint and sign.
+    local right = split.state().view:winid()
+    btv.win.set_current(right)
+    t:wait_for(function()
+      local d = t:decor(3)
+      return btv.win.current() == right
+        and d
+        and d.line_bg
+        and d.sign
+        and d.sign:find("-", 1, true)
+        and (t:decor(1).gutter or ""):find("1", 1, true) ~= nil
+    end, { tries = 300, interval = 10 })
+    expect(btv.buf.line_count(buf)).to_equal(19999)
+  end)
+
+  btv.test.it("colours a base that didn't change without parsing it again", function(t)
+    local dir = S.repo()
+    local path = S.write(dir, "doc.md", "intro\n```lua\nlocal x = 1\n```\n")
+    S.git(dir, "add", "doc.md")
+    S.git(dir, "commit", "-q", "-m", "doc")
+    t:cmd("edit " .. path)
+    t:cmd("GitDiffSplit")
+    t:wait_for(split.state)
+    local parses = 0
+    local real = btv.treesitter.highlight
+    btv.treesitter.highlight = function(...)
+      parses = parses + 1
+      return real(...)
+    end
+    local ok, err = pcall(function()
+      t:feed("ggOnew<Esc>")
+      btv.await(split.refresh())
+      t:feed("ggOnewer<Esc>")
+      btv.await(split.refresh())
+    end)
+    btv.treesitter.highlight = real
+    assert(ok, err)
+    expect(parses).to_equal(0)
+  end)
+
   -- A refresh asked for while an older one is still reading must win, even when the
   -- older one resolves first: else the base stays lined up with text the buffer no
   -- longer has.

@@ -18,6 +18,10 @@ M.max_colored_bytes = 1024 * 1024
 
 M.filler = "╌"
 
+-- How long the buffer's edits settle before its conflicts are read again: reading them
+-- copies, compares and parses the whole file.
+M.REREAD_MS = 150
+
 local PREFIX = "bemtvi-git: "
 
 local ns = btv.ns.create("bemtvi-git-conflict")
@@ -74,9 +78,14 @@ local state = {
   language = nil,
   active = false,
   follow = nil,
+  -- The debounced read of an edited buffer, and the changedtick it last compared.
+  reread = nil,
+  tick = nil,
   moved = nil,
   gone = nil,
   shown = false,
+  -- Whether the panes' windows have their options and keys.
+  set_up = false,
 }
 
 local function fail(msg)
@@ -278,6 +287,11 @@ local function forget()
     btv.off(state.follow)
     state.follow = nil
   end
+  if state.reread then
+    state.reread:cancel()
+    state.reread = nil
+  end
+  state.tick = nil
   if state.moved then
     btv.autocmd.del(state.moved)
     state.moved = nil
@@ -289,6 +303,7 @@ local function forget()
   state.views, state.panes, state.segments = {}, nil, nil
   state.buf, state.file, state.expected, state.syntax = nil, nil, nil, nil
   state.choices, state.active, state.shown, state.order = {}, false, false, {}
+  state.set_up = false
 end
 
 -- Three panes are one thing: closing one closes them all.
@@ -342,6 +357,9 @@ local function labels_of(segments)
   return { ours = label(first.ours_label), theirs = label(first.theirs_label) }
 end
 
+-- Lays the panes out. Until their windows are set up (a tab that has just opened), it
+-- waits for the windows; after that only for the buffers, since the panes may be in a
+-- tab not on screen (the file edited from its own tab).
 local function render(row)
   local generation = state.generation
   state.shown = false
@@ -360,7 +378,7 @@ local function render(row)
         return true
       end
       for _, view in ipairs(views) do
-        if not view:bufnr() or not view:winid() then
+        if not view:bufnr() or (not state.set_up and not view:winid()) then
           return false
         end
       end
@@ -373,24 +391,29 @@ local function render(row)
       for i, view in ipairs(views) do
         local win, buf = view:winid(), view:bufnr()
         view:set_decor(ns, pane_marks(panes[PANE_NAMES[i]], width))
-        btv.wo[win].wrap = false
-        btv.wo[win].number = false
-        btv.wo[win].relativenumber = false
-        -- Always there, so the panes don't shift as a choice takes the last sign away.
-        btv.wo[win].signcolumn = "yes"
-        -- Set by hand in the sync: smooth scrolling would have the panes apart.
-        btv.wo[win].scrollanim = false
-        keys_for(buf)
-        btv.contextmenu.set(
-          buf,
-          { "bemtvi-git-conflict", table.unpack(btv.contextmenu.default_readonly) }
-        )
+        if not state.set_up then
+          btv.wo[win].wrap = false
+          btv.wo[win].number = false
+          btv.wo[win].relativenumber = false
+          -- Always there, so the panes don't shift as a choice takes the last sign away.
+          btv.wo[win].signcolumn = "yes"
+          -- Set by hand in the sync: smooth scrolling would have the panes apart.
+          btv.wo[win].scrollanim = false
+          keys_for(buf)
+          btv.contextmenu.set(
+            buf,
+            { "bemtvi-git-conflict", table.unpack(btv.contextmenu.default_readonly) }
+          )
+        end
       end
+      state.set_up = true
       paint_syntax()
       if row then
         row = math.min(row, #panes.result)
         for _, view in ipairs(views) do
-          btv.win.set_cursor(view:winid(), row, 0)
+          if view:winid() then
+            btv.win.set_cursor(view:winid(), row, 0)
+          end
         end
       end
       follow_cursor(row, true)
@@ -418,6 +441,7 @@ end
 -- Read the conflicts from the buffer again when it holds something other than what
 -- this view last wrote (an edit made in the buffer itself). Returns whether it did.
 local function reread_if_edited()
+  state.tick = btv.buf.changedtick(state.buf)
   local lines = buffer_lines()
   if same(lines, state.expected) then
     return false
@@ -432,7 +456,10 @@ local function reread_if_edited()
   state.generation = state.generation + 1
   state.syntax = nil
   btv.notify(PREFIX .. "the file changed; its conflicts were read again", btv.log.levels.INFO)
-  render(cursor_row(btv.win.current()))
+  local win = btv.win.current()
+  render(ours(win) and cursor_row(win) or nil):catch(function(e)
+    btv.notify(type(e) == "table" and (e.message or e.code) or tostring(e), btv.log.levels.ERROR)
+  end)
   colour()
   return true
 end
@@ -623,13 +650,17 @@ function M.open(buf)
         end)
       end
     end)
-    -- An edit made in the buffer itself: read the conflicts again.
+    -- An edit made in the buffer itself: read the conflicts again once the edits
+    -- settle, and not at all when the buffer is as last compared.
+    local reread = btv.utils.debounce(function()
+      if state.buf == buf and btv.buf.changedtick(buf) ~= state.tick then
+        reread_if_edited()
+      end
+    end, M.REREAD_MS)
+    state.reread = reread
+    state.tick = btv.buf.changedtick(buf)
     state.follow = btv.on({ "TextChanged", "TextChangedI" }, { buffer = buf }, function()
-      btv.on_next_tick(function()
-        if state.buf == buf then
-          reread_if_edited()
-        end
-      end)
+      reread()
     end)
     local first = model.panes(segments, {}).regions[1].first
     btv.await(render(first))

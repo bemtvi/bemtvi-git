@@ -34,8 +34,9 @@ M.PAIR_WORK_LIMIT = 1000000
 -- How much changed text (bytes of removed and added lines) one diff pairs by likeness
 -- and marks within. Comparing and marking cost Lua time per byte, so a change to every
 -- line of a big file (a reindent, a formatter run) would freeze the editor for seconds on
--- each refresh. Past it, the rest of the lines pair by position, as `weak` pairs: side by
--- side on shared rows, unmarked.
+-- each refresh. Hunks are taken in order: from the first that doesn't fit, the rest of
+-- the lines pair by position, as `weak` pairs: side by side on shared rows, unmarked.
+-- (So the change marks, which read only what they must, know where pairing stops.)
 M.DETAIL_BYTES = 64 * 1024
 
 -- And how many LCS cells marking those pairs may cost in all. The bytes alone don't bound
@@ -142,18 +143,6 @@ local function pair_lines(deleted, added, positional)
   leftovers(nd + 1, na + 1)
 end
 
--- A file's text as lines: CRLF shows no `^M`, and an ending newline is no line of its own.
-function M.lines_of(text)
-  local out = {}
-  if text == "" then
-    return out
-  end
-  for line in (text:gsub("\r\n", "\n"):gsub("\n$", "") .. "\n"):gmatch("(.-)\n") do
-    out[#out + 1] = line
-  end
-  return out
-end
-
 -- `reader(text)` -> `read(first, last)`: lines `first`..`last` (1-based) of `text`, as
 -- `lines_of` splits them, fewer past its end. Calls must ask for ranges in order, each
 -- past the one before: the text is walked once, and only as far as the last line asked
@@ -181,6 +170,14 @@ function M.reader(text)
   end
 end
 
+-- A file's text as lines: CRLF shows no `^M` (a lone CR is text), and an ending newline
+-- is no line of its own. The split views split their whole base on every settled edit,
+-- and a plain find per line is several times faster than copying the text through two
+-- `gsub`s and a lazy `gmatch`.
+function M.lines_of(text)
+  return M.reader(text)(1, math.huge)
+end
+
 -- `pair(old, new)` -> for each of `new` (a hunk's added lines, as text), the index of
 -- the line of `old` (its removed lines) it pairs with, or nil for a line that was added
 -- outright: the pairing `build` and the side-by-side layouts use, so the change marks in
@@ -199,6 +196,59 @@ function M.pair(old, new)
     out[j] = a.pair and a.pair.i or nil
   end
   return out
+end
+
+-- `classify(hunks, read_old, read_new)`: which of each hunk's added lines `build` pairs
+-- with a removed line, for the change marks, without the whole of either version. Sets
+-- `h.kinds[k]` (`"changed"` or `"added"`) for the `k`-th new line of each hunk that pairs
+-- otherwise than by position (as many changed lines as it removed, the rest added); a
+-- hunk with no `kinds` pairs by position. `read_old(first, last)` and `read_new(first,
+-- last)` give lines `first`..`last` (1-based) of each version; `read_old` is asked in
+-- order (a `reader`). Each hunk's lines are read up to the changed-text budget, in
+-- chunks, so reading stops where `build` stops pairing by likeness.
+function M.classify(hunks, read_old, read_new)
+  local CHUNK = 256
+  -- Up to `count` lines from `first`, until their bytes pass `room`: the lines and
+  -- whether all were read.
+  local function take(read, first, count, room)
+    local out, size = {}, 0
+    local at = first
+    while at < first + count do
+      local got = read(at, math.min(at + CHUNK, first + count) - 1)
+      for i = 1, math.min(CHUNK, first + count - at) do
+        local text = got[i] or ""
+        out[#out + 1] = { text = text, i = #out + 1 }
+        size = size + #text
+      end
+      if size > room then
+        return out, size, false
+      end
+      at = at + CHUNK
+    end
+    return out, size, true
+  end
+  local budget = M.DETAIL_BYTES
+  for _, h in ipairs(hunks) do
+    local deleted, dsize, whole = {}, 0, true
+    if h.old_count > 0 then
+      deleted, dsize, whole = take(read_old, h.old_start, h.old_count, budget)
+    end
+    local added, asize = {}, 0
+    if whole and h.new_count > 0 then
+      added, asize, whole = take(read_new, h.new_start, h.new_count, budget - dsize)
+    end
+    if not whole or dsize + asize > budget then
+      return -- the rest pair by position
+    end
+    budget = budget - dsize - asize
+    if #deleted > 0 and #added > 0 and #deleted * #added > 1 then
+      pair_lines(deleted, added, false)
+      h.kinds = {}
+      for k, a in ipairs(added) do
+        h.kinds[k] = a.pair and "changed" or "added"
+      end
+    end
+  end
 end
 
 -- Every line of the file, from `old` and `new` (line arrays) and the hunks between them
@@ -234,10 +284,8 @@ function M.build(old, new, hunks)
       out[#out + 1] = line
     end
     local cost = size_of(deleted) + size_of(added)
-    local detailed = cost <= budget
-    if detailed then
-      budget = budget - cost
-    end
+    local detailed = budget >= 0 and cost <= budget
+    budget = detailed and budget - cost or -1
     pair_lines(deleted, added, not detailed)
     for _, d in ipairs(deleted) do
       if d.pair and not d.weak then

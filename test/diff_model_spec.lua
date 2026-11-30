@@ -271,6 +271,81 @@ btv.test.describe("diff model", function()
   end)
 end)
 
+-- The change marks' kinds (`model.classify`) and the views' pairing (`model.build`) of
+-- the same hunks: `{ [hunk index] = "c" / "a" per new line }`, "c" for a line paired with
+-- a removed one.
+local function both_kinds(old, new, hunks)
+  local from_build = {}
+  local lines = model.build(old, new, hunks)
+  for k, hk in ipairs(hunks) do
+    local kinds = {}
+    for _, l in ipairs(lines) do
+      if l.kind == "added" and l.new >= hk.new_start and l.new < hk.new_start + hk.new_count then
+        kinds[#kinds + 1] = l.pair and "c" or "a"
+      end
+    end
+    from_build[k] = table.concat(kinds)
+  end
+  local copies = {}
+  for k, hk in ipairs(hunks) do
+    copies[k] = h(hk.old_start, hk.old_count, hk.new_start, hk.new_count)
+  end
+  local function reader(lines_)
+    return function(first, last)
+      return { table.unpack(lines_, first, math.min(last, #lines_)) }
+    end
+  end
+  model.classify(copies, reader(old), reader(new))
+  local from_classify = {}
+  for k, hk in ipairs(copies) do
+    local kinds = {}
+    for j = 1, hk.new_count do
+      -- No kinds: by position, as many changed lines as were removed.
+      local kind = hk.kinds and hk.kinds[j] or (j <= hk.old_count and "changed" or "added")
+      kinds[j] = kind == "changed" and "c" or "a"
+    end
+    from_classify[k] = table.concat(kinds)
+  end
+  return from_build, from_classify
+end
+
+btv.test.describe("diff.model.classify", function()
+  btv.test.it("agrees with the views on a hunk adding as many lines as it removed", function()
+    local b, c = both_kinds(
+      { "a", "b", "c", "d" },
+      { "a", "Brand new", "b!", "d" },
+      { h(2, 2, 2, 2) }
+    )
+    expect(b).to_equal({ "ac" })
+    expect(c).to_equal(b)
+  end)
+
+  btv.test.it("agrees with the views past the changed-text budget", function()
+    local budget = model.DETAIL_BYTES
+    model.DETAIL_BYTES = 100
+    local ok, err = pcall(function()
+      local old = { "k", string.rep("q", 60), "k", "edited line here", "k", "zz", "k" }
+      local new = {
+        "k",
+        string.rep("r", 60),
+        "k",
+        "new one aaaa",
+        "new two bbbb",
+        "edited line here!",
+        "k",
+        "top",
+        "zz!",
+        "k",
+      }
+      local hunks = { h(2, 1, 2, 1), h(4, 1, 4, 3), h(6, 1, 8, 2) }
+      local b, c = both_kinds(old, new, hunks)
+      expect(c).to_equal(b)
+    end)
+    model.DETAIL_BYTES = budget
+    assert(ok, err)
+  end)
+end)
+
 btv.test.describe("diff.model.reader", function()
   btv.test.it("reads the lines lines_of would, a range at a time, in order", function()
     for _, text in ipairs({
@@ -294,5 +369,46 @@ btv.test.describe("diff.model.reader", function()
     local read = model.reader("l1\nl2\nl3\nl4\nl5\n")
     expect(read(2, 3)).to_equal({ "l2", "l3" })
     expect(read(5, 6)).to_equal({ "l5" })
+  end)
+
+  btv.test.it("splits as git does every mix of CRs and newlines", function()
+    -- The split by definition: CRLF is a line end, a lone CR is text, and an ending
+    -- newline is no line of its own.
+    local function reference(text)
+      local out = {}
+      if text == "" then
+        return out
+      end
+      for line in (text:gsub("\r\n", "\n"):gsub("\n$", "") .. "\n"):gmatch("(.-)\n") do
+        out[#out + 1] = line
+      end
+      return out
+    end
+    local alphabet = { "a", "\r", "\n" }
+    -- Every text of up to six of them.
+    local function each(prefix, depth)
+      expect(model.lines_of(prefix)).to_equal(reference(prefix))
+      if depth == 0 then
+        return
+      end
+      for _, c in ipairs(alphabet) do
+        each(prefix .. c, depth - 1)
+      end
+    end
+    each("", 6)
+  end)
+
+  btv.test.it("splits a big file quickly", function()
+    -- The split views split the whole base on every settled edit.
+    local lines = {}
+    for i = 1, 200000 do
+      lines[i] = ("line %06d some words to make it longer ok"):format(i)
+    end
+    local text = table.concat(lines, "\n") .. "\n"
+    local started = os.clock()
+    local got = model.lines_of(text)
+    expect(os.clock() - started < 0.25).to_equal(true)
+    expect(#got).to_equal(200000)
+    expect(got[200000]).to_equal(lines[200000])
   end)
 end)

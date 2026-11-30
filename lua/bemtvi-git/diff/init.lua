@@ -28,10 +28,6 @@ M.REFRESH_MS = 300
 
 local PREFIX = "bemtvi-git: "
 
-local ns = btv.ns.create("bemtvi-git-diff")
-local ns_syntax = btv.ns.create("bemtvi-git-diff-syntax")
-local ns_current = btv.ns.create("bemtvi-git-diff-current")
-
 local KINDS = {
   normal = {},
   added = {
@@ -80,6 +76,8 @@ local state = {
   follow = {},
   refresh = nil,
   moved = nil,
+  -- The last version parsed for colours, per side: `{ language, text, spans }`.
+  parsed = {},
 }
 
 -- Raises with the plugin's prefix, as the user sees it.
@@ -131,93 +129,119 @@ local function pane_text(pane)
   return out
 end
 
--- The numbers beside each line, its tint and sign, and the changed characters over that.
-local function pane_marks(pane, pane_index, side_by_side, width)
-  local out = {}
-  for i, row in ipairs(pane) do
-    local line = i - 1
-    if row.gap then
-      out[#out + 1] = { line = line, col = 0, line_hl_group = "Folded", priority = 100 }
-    elseif row.filler then
+-- The marks of one row of pane `pane_index` (`line` 0-based): the numbers beside it, its
+-- tint and sign, and the changed characters over that.
+local function row_marks(out, row, line, pane_index)
+  if row.gap then
+    out[#out + 1] = { line, 0, line_hl_group = "Folded", priority = 100 }
+    return
+  elseif row.filler then
+    out[#out + 1] =
+      { line, 0, line_fill = { text = M.filler, hl_group = "NonText" }, priority = 100 }
+    return
+  end
+  local kind = KINDS[row.kind]
+  out[#out + 1] = {
+    line,
+    0,
+    gutter_text = { { numbers(row, pane_index, state.side_by_side, state.width), "LineNr" } },
+  }
+  if kind.line then
+    out[#out + 1] = { line, 0, line_hl_group = kind.line, priority = PRIORITY.tint }
+    out[#out + 1] =
+      { line, 0, sign_text = kind.sign, sign_hl_group = kind.sign_group, priority = 100 }
+    for _, span in ipairs(row.spans or {}) do
       out[#out + 1] = {
-        line = line,
-        col = 0,
-        line_fill = { text = M.filler, hl_group = "NonText" },
-        priority = 100,
+        line,
+        span[1],
+        end_row = line,
+        end_col = span[2],
+        hl_group = kind.text,
+        priority = PRIORITY.changed_text,
       }
-    else
-      local kind = KINDS[row.kind]
-      out[#out + 1] = {
-        line = line,
-        col = 0,
-        gutter_text = { { numbers(row, pane_index, side_by_side, width), "LineNr" } },
-      }
-      if kind.line then
-        out[#out + 1] =
-          { line = line, col = 0, line_hl_group = kind.line, priority = PRIORITY.tint }
-        out[#out + 1] = {
-          line = line,
-          col = 0,
-          sign_text = kind.sign,
-          sign_hl_group = kind.sign_group,
-          priority = 100,
-        }
-        for _, span in ipairs(row.spans or {}) do
-          out[#out + 1] = {
-            line = line,
-            col = span[1],
-            end_row = line,
-            end_col = span[2],
-            hl_group = kind.text,
-            priority = PRIORITY.changed_text,
-          }
-        end
-      end
     end
   end
-  return out
 end
 
--- The version's colours on the rows showing it. A deleted line takes the old version's,
+-- The stronger tint of the change the cursor is in, on a row of it.
+local function current_row_marks(out, row, line)
+  local rows = state.current_rows
+  if not rows or line + 1 < rows[1] or line + 1 > rows[2] then
+    return
+  end
+  local group = row.filler and "GitDiffFillerCurrent" or (KINDS[row.kind] or {}).current
+  if group then
+    out[#out + 1] = { line, 0, line_hl_group = group, priority = PRIORITY.current }
+  end
+end
+
+-- The version's colours on a row showing it. A deleted line takes the old version's,
 -- the rest the new one's; an unchanged line reads the same in both. They paint below
 -- the line tint's priority, so a group's own background (markdown's inline code) gives
 -- way to the tint on a changed row and the colours stay (bemtvi's line-background rule).
-local function syntax_marks(pane)
-  if not state.syntax then
-    return {}
+local function syntax_row_marks(out, row, line)
+  local syntax = state.syntax
+  if not syntax then
+    return
   end
-  local out = {}
-  for i, row in ipairs(pane) do
-    local spans, block
-    if row.kind == "deleted" then
-      spans, block = state.syntax.old[row.old], state.syntax.old_bg[row.old]
-    elseif row.kind then
-      spans, block = state.syntax.new[row.new], state.syntax.new_bg[row.new]
-    end
-    -- A fence's background is a line background, as a buffer paints it; under the
-    -- diff tint, which outranks it on a changed row.
-    if block then
-      out[#out + 1] =
-        { line = i - 1, col = 0, line_hl_group = "@markup.raw.block", priority = PRIORITY.syntax }
-    end
-    for _, span in ipairs(spans or {}) do
-      out[#out + 1] = {
-        line = i - 1,
-        col = span[1],
-        end_row = i - 1,
-        end_col = span[2],
-        hl_group = "@" .. span[3],
-        priority = PRIORITY.syntax,
-      }
-    end
+  local spans, block
+  if row.kind == "deleted" then
+    spans, block = syntax.old[row.old], syntax.old_bg[row.old]
+  elseif row.kind then
+    spans, block = syntax.new[row.new], syntax.new_bg[row.new]
   end
-  return out
+  -- A fence's background is a line background, as a buffer paints it; under the
+  -- diff tint, which outranks it on a changed row.
+  if block then
+    out[#out + 1] = { line, 0, line_hl_group = "@markup.raw.block", priority = PRIORITY.syntax }
+  end
+  for _, span in ipairs(spans or {}) do
+    out[#out + 1] = {
+      line,
+      span[1],
+      end_row = line,
+      end_col = span[2],
+      hl_group = "@" .. span[3],
+      priority = PRIORITY.syntax,
+    }
+  end
 end
 
-local function paint_syntax()
+-- The rows `top`..`bot` (0-based) of the pane a provider run is for. A diff of every
+-- line of a big file (a reindent, `a` for all lines) has a row per line, and marks set
+-- on every row cost seconds on each open or refresh; the rows on screen cost a screenful.
+local function paint(ctx, publish)
+  local out = {}
   for i, view in ipairs(state.views) do
-    if view:bufnr() and state.panes[i] then
-      view:set_decor(ns_syntax, syntax_marks(state.panes[i]))
+    local pane = state.panes[i]
+    if pane and view:bufnr() == ctx.buf then
+      for r = ctx.top + 1, math.min(ctx.bot + 1, #pane) do
+        row_marks(out, pane[r], r - 1, i)
+        syntax_row_marks(out, pane[r], r - 1)
+        current_row_marks(out, pane[r], r - 1)
+      end
+      break
+    end
+  end
+  publish(out)
+end
+
+-- Paint the panes' buffers, or none.
+local function provide()
+  local bufs = {}
+  for _, view in ipairs(state.views) do
+    if view:bufnr() then
+      bufs[#bufs + 1] = view:bufnr()
+    end
+  end
+  btv.decor.provider({ name = "bemtvi-git.diff", bufs = { buf = bufs }, on_range = paint })
+end
+
+-- Repaint the panes' rows on screen.
+local function repaint()
+  for _, view in ipairs(state.views) do
+    if view:bufnr() then
+      btv.decor.invalidate({ buf = view:bufnr() })
     end
   end
 end
@@ -274,24 +298,11 @@ local function change_at(row)
   return at
 end
 
--- Marks the change in rows `first..last` in every pane; no `first` for none.
+-- Marks the change in rows `first..last` in every pane; no `first` for none. A change
+-- can be every row of a big file, so it is painted with the rest, on the rows on screen.
 local function paint_current(first, last)
-  for i, view in ipairs(state.views) do
-    local pane = state.panes[i]
-    local marks = {}
-    for row = first or 1, first and last or 0 do
-      local cell = pane and pane[row]
-      local group = cell
-        and (cell.filler and "GitDiffFillerCurrent" or (KINDS[cell.kind] or {}).current)
-      if group then
-        marks[#marks + 1] =
-          { line = row - 1, col = 0, line_hl_group = group, priority = PRIORITY.current }
-      end
-    end
-    if view:bufnr() then
-      view:set_decor(ns_current, marks)
-    end
-  end
+  state.current_rows = first and { first, last } or nil
+  repaint()
 end
 
 -- The change the cursor is in stands out across the panes. `row` is where it's on its
@@ -436,6 +447,9 @@ local function forget()
   state.views, state.panes, state.hunks = {}, {}, {}
   state.spec, state.lines, state.syntax, state.language = nil, nil, nil, nil
   state.current = false
+  state.current_rows = nil
+  state.parsed = {}
+  provide()
 end
 
 -- A diff in panes is one thing: closing one closes them all.
@@ -460,6 +474,7 @@ local function make_view(name)
   return view
 end
 
+local parse -- defined below, before `colour`
 local keys_for -- defined below; installs the pane keys on a buffer
 
 -- The panes the layout wants, keeping what's there. The first takes a new tab, so `q`
@@ -520,9 +535,11 @@ local function render(keep_cursor)
       if generation ~= state.generation or state.panes ~= panes then
         return
       end
-      for i, view in ipairs(views) do
+      state.width, state.side_by_side = width, side_by_side
+      provide()
+      repaint()
+      for _, view in ipairs(views) do
         local win, buf = view:winid(), view:bufnr()
-        view:set_decor(ns, pane_marks(panes[i], i, side_by_side, width))
         -- Panes line up row for row, which a wrapped line in one would undo.
         btv.wo[win].wrap = state.layout.wrap and not side_by_side
         btv.wo[win].number = false
@@ -536,7 +553,6 @@ local function render(keep_cursor)
           { "bemtvi-git-diff", table.unpack(btv.contextmenu.default_readonly) }
         )
       end
-      paint_syntax()
       local row = place and model.row_of(panes[1], place.old, place.new) or nil
       if not row and side_by_side and place then
         row = model.row_of(panes[2], place.old, place.new)
@@ -551,6 +567,19 @@ local function render(keep_cursor)
       follow_cursor(row)
       state.shown = true
     end)
+end
+
+-- `parse(side, language, text)` -> promise of the highlight spans of a version. A
+-- version parsed last time for that side (the old one, as the diffed buffer is edited)
+-- isn't parsed again: the parse runs on the editor tick, and costs a big file a hitch.
+parse = function(side, language, text)
+  local last = state.parsed[side]
+  if last and last.language == language and last.text == text then
+    return last.spans
+  end
+  local spans = btv.treesitter.highlight(language, text)
+  state.parsed[side] = { language = language, text = text, spans = spans }
+  return spans
 end
 
 -- Colours for the diff showing, once both versions are parsed.
@@ -585,8 +614,8 @@ local function colour()
   end
   btv
     .async(function()
-      local old_spans = btv.await(btv.treesitter.highlight(language, old))
-      local new_spans = btv.await(btv.treesitter.highlight(language, new))
+      local old_spans = btv.await(parse("old", language, old))
+      local new_spans = btv.await(parse("new", language, new))
       if generation ~= state.generation then
         return
       end
@@ -596,7 +625,7 @@ local function colour()
         old_bg = line_set(old_spans.line_bg),
         new_bg = line_set(new_spans.line_bg),
       }
-      paint_syntax()
+      repaint()
     end)()
     :catch(function(e)
       btv.notify(PREFIX .. "colouring the diff: " .. tostring(e), btv.log.levels.WARN)
@@ -619,6 +648,7 @@ end
 -- new_text }`.
 local gather = btv.async(function(spec)
   local file = spec.file
+  local old_file = file
   local old_rev, merge_base, new_lines, hunks_promise
   if spec.new_rev then
     -- Two revisions: the file at `new_rev` against `rev` (default its first parent).
@@ -645,7 +675,9 @@ local gather = btv.async(function(spec)
         merge_base = false,
       }
     end
-    hunks_promise = btv.git.diff_file(file, file, { rev = old_rev, text = text })
+    -- A commit that renamed the file compares with the old path's blob.
+    old_file = spec.old_file or file
+    hunks_promise = btv.git.diff_file(file, old_file, { rev = old_rev, text = text })
   else
     old_rev = spec.rev
     merge_base = spec.merge_base
@@ -679,7 +711,7 @@ local gather = btv.async(function(spec)
     fail(type(diff) == "table" and (diff.message or diff.code) or tostring(diff))
   end
   local old_ok, old_text =
-    pcall(btv.await, btv.git.show(file, old_rev, { merge_base = merge_base }))
+    pcall(btv.await, btv.git.show(old_file, old_rev, { merge_base = merge_base }))
   if not old_ok then
     -- A file with no version at the base is all added lines.
     if not (type(old_text) == "table" and old_text.code == "ENOENT") then
@@ -734,6 +766,8 @@ end
 -- spec.new_rev     diff the file at this revision instead of the working copy; the
 --                  old side then defaults to its first parent (`new_rev^`), and
 --                  `rev = false` makes it empty (a root commit's change)
+-- spec.old_file    with new_rev: the file's path on the old side, when the commit
+--                  renamed it (an absolute path; default spec.file)
 -- ```
 --
 -- A diff of a buffer follows its edits.
@@ -743,6 +777,12 @@ function M.open(spec)
   end
   spec = btv.tbl.extend("force", {}, spec)
   spec.file = btv.utils.normalize(spec.file)
+  if spec.old_file ~= nil then
+    if type(spec.old_file) ~= "string" or spec.old_file == "" or not spec.new_rev then
+      error(PREFIX .. "diff.open: old_file must be a path, and goes with new_rev", 2)
+    end
+    spec.old_file = btv.utils.normalize(spec.old_file)
+  end
   if not spec.new_rev and spec.buf == nil then
     spec.buf = buffer_of(spec.file)
   end
