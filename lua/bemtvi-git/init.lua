@@ -54,6 +54,10 @@ local OPTS = {
 }
 
 local installed = false
+
+-- A command's failure, already said by the function it ran: handled, so the promise
+-- doesn't also report it as an unhandled rejection.
+local function said() end
 local configured = false
 
 -- The base moved: the change marks and an open diff follow it.
@@ -84,6 +88,9 @@ function M.setup(opts)
     if type(v) ~= OPTS[k] then
       error("bemtvi-git.setup: " .. k .. " must be a " .. OPTS[k] .. ", got " .. type(v), 2)
     end
+  end
+  if opts.base == "" then
+    error("bemtvi-git.setup: base must name a revision, got an empty string", 2)
   end
   if
     opts.diff_layout ~= nil
@@ -156,7 +163,7 @@ function M.setup(opts)
       btv.notify("bemtvi-git: this buffer has no file to diff", btv.log.levels.WARN)
       return
     end
-    M.diff({ file = btv.utils.normalize(btv.fname.modify(file, ":p")) })
+    M.diff({ file = btv.utils.normalize(btv.fname.modify(file, ":p")) }):catch(said)
   end, { nargs = "?", complete = "file", desc = "Diff a file against the git diff base" })
   btv.command("GitDiffSplit", function()
     split.toggle():catch(function(e)
@@ -164,7 +171,7 @@ function M.setup(opts)
     end)
   end, { desc = "Edit this buffer beside the file at the git diff base, lined up" })
   btv.command("GitConflict", function()
-    M.conflict()
+    M.conflict():catch(said)
   end, { desc = "Resolve this buffer's merge conflicts side by side" })
   btv.command("GitBlame", function(args)
     local file = args.args ~= "" and args.args or btv.buf.name(btv.buf.current())
@@ -172,7 +179,7 @@ function M.setup(opts)
       btv.notify("bemtvi-git: this buffer has no file to blame", btv.log.levels.WARN)
       return
     end
-    M.blame({ file = btv.utils.normalize(btv.fname.modify(file, ":p")) })
+    M.blame({ file = btv.utils.normalize(btv.fname.modify(file, ":p")) }):catch(said)
   end, { nargs = "?", complete = "file", desc = "Blame a file: who last changed each line" })
   btv.command("GitShow", function(args)
     local show = require("bemtvi-git.show")
@@ -181,7 +188,8 @@ function M.setup(opts)
       .async(function()
         local from = (current and current ~= "") and current or btv.cwd()
         local root = btv.await(btv.git.discover(from)).root
-        local spec = show.parse(args.args, current, root, btv.o["git.base"])
+        local spec =
+          show.parse(args.args, current, root, btv.o["git.base"], btv.o["git.merge_base"])
         btv.await(show.open(spec))
       end)()
       :catch(function(e)

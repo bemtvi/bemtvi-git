@@ -258,3 +258,105 @@ btv.test.describe(":GitConflict", function()
     expect(tostring(err):find("no conflict markers", 1, true) ~= nil).to_equal(true)
   end)
 end)
+
+btv.test.describe(":GitConflict failures", function()
+  btv.test.it("says a failure once, with no unhandled-rejection report", function(t)
+    t:cmd("enew!")
+    btv.buf.set_lines(0, 0, -1, false, { "nothing", "here" })
+    local said = {}
+    local real_btv, real_vim = btv.notify, vim.notify
+    local function capture(msg)
+      said[#said + 1] = tostring(msg)
+    end
+    btv.notify, vim.notify = capture, capture
+    local ok, err = pcall(function()
+      t:cmd("GitConflict")
+      t:wait_for(function()
+        return #said > 0
+      end)
+      -- Room for a late unhandled-rejection report.
+      btv.await(btv.promise.delay(100))
+    end)
+    btv.notify, vim.notify = real_btv, real_vim
+    if not ok then
+      error(err, 0)
+    end
+    expect(said).to_equal({ "bemtvi-git: no conflict markers in this buffer" })
+  end)
+end)
+
+btv.test.describe(":GitConflict line endings", function()
+  btv.test.after_each(function(t)
+    conflict.close()
+    t:cmd("silent! tabonly!")
+    t:cmd("silent! only!")
+    t:cmd("enew!")
+  end)
+
+  btv.test.it("reads CRLF markers in a file of mixed line endings", function(t)
+    -- git writes the markers with the CRLF of the lines around them; a file whose other
+    -- lines end in LF keeps the CR on those lines in the buffer.
+    local dir = btv.test.tempdir()
+    local path = S.write(
+      dir,
+      "mixed.txt",
+      "lf line\nkeep\r\n<<<<<<< HEAD\r\nours\r\n=======\r\ntheirs\r\n>>>>>>> other\r\n"
+    )
+    t:cmd("edit " .. path)
+    t:wait_for(function()
+      return #btv.buf.lines(0, 0, -1, false) >= 7
+    end)
+    local buf = btv.buf.current()
+    t:cmd("GitConflict")
+    t:wait_for(shown)
+    local s = conflict.state()
+    expect(#s.regions).to_equal(1)
+    t:feed("ct")
+    t:wait_for(function()
+      local l = btv.buf.lines(buf, 0, -1, false)
+      return #l == 3 and l[3]:sub(1, 6) == "theirs"
+    end)
+  end)
+end)
+
+btv.test.describe(":GitConflict and its buffer", function()
+  btv.test.after_each(function(t)
+    conflict.close()
+    t:cmd("silent! tabonly!")
+    t:cmd("silent! only!")
+    t:cmd("enew!")
+    t:cmd("cd " .. CWD)
+  end)
+
+  btv.test.it("a choice the buffer refuses leaves the conflict open", function(t)
+    local _, buf = conflicted(t)
+    t:cmd("GitConflict")
+    t:wait_for(shown)
+    btv.bo[buf].modifiable = false
+    local ok = pcall(conflict.choose, "ours")
+    btv.bo[buf].modifiable = true
+    expect(ok).to_equal(false)
+    expect(conflict.state().choices[1]).to_equal(nil)
+    expect(conflict.state().regions[1].resolved).to_equal(false)
+    -- And the view still takes the choice once the buffer does.
+    t:feed("co")
+    t:wait_for(function()
+      return btv.buf.lines(buf, 0, 2, false)[2] == "A ours"
+    end)
+    expect(conflict.state().choices[1]).to_equal("ours")
+  end)
+
+  btv.test.it("closes when the conflicted buffer is wiped", function(t)
+    local _, buf = conflicted(t)
+    t:cmd("GitConflict")
+    t:wait_for(shown)
+    local views = conflict._views()
+    t:cmd("bwipeout! " .. buf)
+    t:wait_for(function()
+      return conflict.state() == nil
+    end)
+    for _, view in ipairs(views) do
+      expect(view:winid()).to_equal(nil)
+    end
+  end)
+end)

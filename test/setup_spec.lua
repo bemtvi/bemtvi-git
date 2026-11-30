@@ -27,6 +27,10 @@ btv.test.describe("setup", function()
     ok, err = pcall(require("bemtvi-git").setup, { merge_base = "yes" })
     expect(ok).to_be(false)
     expect(err:find("merge_base must be a boolean", 1, true) ~= nil).to_be(true)
+    -- An empty revision is not HEAD: it would name the index.
+    ok, err = pcall(require("bemtvi-git").setup, { base = "" })
+    expect(ok).to_be(false)
+    expect(err:find("base must name a revision", 1, true) ~= nil).to_be(true)
   end)
 
   btv.test.it("keeps the user's options when the plugin/ script runs after init.lua", function()

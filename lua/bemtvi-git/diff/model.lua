@@ -26,15 +26,44 @@ M.PAIR_SIMILARITY = 0.4
 -- position instead (each comparison is a token count, not an LCS).
 M.PAIR_CELL_LIMIT = 10000
 
+-- And how much that comparing may cost, as the bag entries read: a comparison reads each
+-- of one line's tokens and character pairs, so a hunk of long lines costs far more per
+-- comparison than one of short lines.
+M.PAIR_WORK_LIMIT = 1000000
+
+-- How much changed text (bytes of removed and added lines) one diff pairs by likeness
+-- and marks within. Comparing and marking cost Lua time per byte, so a change to every
+-- line of a big file (a reindent, a formatter run) would freeze the editor for seconds on
+-- each refresh. Past it, the rest of the lines pair by position, as `weak` pairs: side by
+-- side on shared rows, unmarked.
+M.DETAIL_BYTES = 64 * 1024
+
+-- The bytes of `lines`' text.
+local function size_of(lines)
+  local n = 0
+  for _, l in ipairs(lines) do
+    n = n + #l.text
+  end
+  return n
+end
+
 -- Pair a hunk's removed lines with its added ones. Lines pair by likeness, keeping their
 -- order (the most total similarity, an order-keeping match over pairs at least
 -- `PAIR_SIMILARITY` alike), so an inserted line doesn't shift every pair after it onto
 -- the wrong partner. The lines left between two matched pairs then pair by position, so
 -- a side-by-side layout still puts them on shared rows, but as `weak` pairs, which get no
--- marks. Past `PAIR_CELL_LIMIT`, every line pairs by position, marked when alike.
-local function pair_lines(deleted, added)
+-- marks. Past `PAIR_CELL_LIMIT`, every line pairs by position, marked when alike. With
+-- `positional`, every line pairs by position, weakly, without reading the text.
+local function pair_lines(deleted, added, positional)
   local nd, na = #deleted, #added
   if nd == 0 or na == 0 then
+    return
+  end
+  if positional then
+    for i = 1, math.min(nd, na) do
+      deleted[i].pair, added[i].pair = added[i], deleted[i]
+      deleted[i].weak, added[i].weak = true, true
+    end
     return
   end
   local toks_d, toks_a = {}, {}
@@ -48,7 +77,11 @@ local function pair_lines(deleted, added)
     d.pair, a.pair = a, d
     d.weak, a.weak = weak or nil, weak or nil
   end
-  if nd * na > M.PAIR_CELL_LIMIT then
+  local work = 0
+  for i = 1, nd do
+    work = work + (toks_d[i].nwords + toks_d[i].npairs) * na
+  end
+  if nd * na > M.PAIR_CELL_LIMIT or work > M.PAIR_WORK_LIMIT then
     for i = 1, math.min(nd, na) do
       link(deleted[i], added[i], inline.similarity(toks_d[i], toks_a[i]) < M.PAIR_SIMILARITY)
     end
@@ -126,7 +159,7 @@ function M.pair(old, new)
   for j, text in ipairs(new) do
     added[j] = { text = text }
   end
-  pair_lines(deleted, added)
+  pair_lines(deleted, added, size_of(deleted) + size_of(added) > M.DETAIL_BYTES)
   local out = {}
   for j, a in ipairs(added) do
     out[j] = a.pair and a.pair.i or nil
@@ -141,6 +174,7 @@ end
 function M.build(old, new, hunks)
   local out = {}
   local o, n = 1, 1
+  local budget = M.DETAIL_BYTES
   local function normal_until(old_stop)
     while o < old_stop do
       out[#out + 1] = { kind = "normal", text = new[n] or old[o], old = o, new = n }
@@ -164,7 +198,12 @@ function M.build(old, new, hunks)
       added[#added + 1] = line
       out[#out + 1] = line
     end
-    pair_lines(deleted, added)
+    local cost = size_of(deleted) + size_of(added)
+    local detailed = cost <= budget
+    if detailed then
+      budget = budget - cost
+    end
+    pair_lines(deleted, added, not detailed)
     for _, d in ipairs(deleted) do
       if d.pair and not d.weak then
         local spans = inline.inline(d.text, d.pair.text)

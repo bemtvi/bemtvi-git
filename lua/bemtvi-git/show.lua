@@ -51,7 +51,8 @@ end
 
 -- `open(spec)` -> promise: show `spec.file` (an absolute path) as it is at `spec.rev`
 -- (any revision: a sha, a branch, `HEAD~2`, or `":0"` for the staged version) in a new
--- tab, replacing a file already shown.
+-- tab, replacing a file already shown. `spec.merge_base = true` shows it at the merge
+-- base of `spec.rev` and `HEAD` instead, as the diff base does with `git.merge_base`.
 function M.open(spec)
   if type(spec) ~= "table" or type(spec.file) ~= "string" or spec.file == "" then
     error(PREFIX .. "show.open needs { file = <path> }", 2)
@@ -61,16 +62,18 @@ function M.open(spec)
   end
   local file = btv.utils.normalize(spec.file)
   local rev = spec.rev
+  local merge_base = spec.merge_base == true
   return btv.async(function()
-    local ok, text = pcall(btv.await, btv.git.show(file, rev))
+    local ok, text = pcall(btv.await, btv.git.show(file, rev, { merge_base = merge_base }))
     if not ok then
       fail(type(text) == "table" and (text.message or text.code) or tostring(text))
     end
     M.close()
     state.generation = state.generation + 1
     local generation = state.generation
-    local key = rev .. ":" .. file
-    local view = btv.view.create({ name = btv.utils.basename(file) .. " @ " .. rev })
+    local at = merge_base and ("merge base of " .. rev) or rev
+    local key = at .. ":" .. file
+    local view = btv.view.create({ name = btv.utils.basename(file) .. " @ " .. at })
     view:on_close(function()
       leave()
       forget()
@@ -100,20 +103,45 @@ function M.open(spec)
   end)()
 end
 
+-- `rev:path` split as git splits it: `:N:path` and `:path` name the index, and otherwise
+-- the path is after the first colon outside braces (`HEAD^{/fix: it}:a:b` is `a:b` at
+-- `HEAD^{/fix: it}`). Nil for a bare revision.
+local function split(arg)
+  local stage, staged = arg:match("^:(%d):(.*)$")
+  if stage then
+    return ":" .. stage, staged
+  end
+  if arg:sub(1, 1) == ":" then
+    return "", arg:sub(2)
+  end
+  local depth = 0
+  for i = 1, #arg do
+    local ch = arg:sub(i, i)
+    if ch == "{" then
+      depth = depth + 1
+    elseif ch == "}" and depth > 0 then
+      depth = depth - 1
+    elseif ch == ":" and depth == 0 then
+      return arg:sub(1, i - 1), arg:sub(i + 1)
+    end
+  end
+  return nil
+end
+
 -- `parse(arg, current)` -> `{ file, rev }` for `:GitShow`'s argument: `rev:path` (the
 -- path repo-relative, as git spells it, or `./`-relative to the working directory), a
--- bare `rev` (the current file at it), or nothing (the current file at `default_rev`).
--- `root` is the repository's root, `current` the current buffer's file.
-function M.parse(arg, current, root, default_rev)
+-- bare `rev` (the current file at it), or nothing (the current file at `default_rev`,
+-- or at its merge base with `HEAD` when `merge_base` is true: the diff base). `root` is
+-- the repository's root, `current` the current buffer's file.
+function M.parse(arg, current, root, default_rev, merge_base)
   arg = arg or ""
   if arg == "" then
     if not current or current == "" then
       fail("this buffer has no file to show")
     end
-    return { file = current, rev = default_rev }
+    return { file = current, rev = default_rev, merge_base = merge_base == true or nil }
   end
-  -- `rev:path`, but not a leading `:` alone: `:0:path` and `:path` name the index.
-  local rev, path = arg:match("^(.-):([^:]+)$")
+  local rev, path = split(arg)
   if rev and path ~= "" then
     if path:sub(1, 2) == "./" or path:sub(1, 3) == "../" then
       path = btv.utils.normalize(btv.utils.joinpath(btv.cwd(), path))

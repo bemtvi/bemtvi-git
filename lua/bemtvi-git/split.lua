@@ -457,10 +457,14 @@ function M.refresh()
   end
   local generation = state.generation
   local buf = state.buf
+  -- Only the newest refresh shows: an older one that resolves first would show text the
+  -- buffer no longer has, and bump the generation the newer one checks.
+  state.asked = (state.asked or 0) + 1
+  local asked = state.asked
   return btv
     .async(function()
       local got = btv.await(gather(buf))
-      if generation ~= state.generation then
+      if generation ~= state.generation or asked ~= state.asked then
         return
       end
       state.generation = state.generation + 1
@@ -477,14 +481,32 @@ function M.open(buf)
   if buf == nil or buf == 0 then
     buf = btv.buf.current()
   end
-  if btv.win.buf(btv.win.current()) ~= buf then
+  local left = btv.win.current()
+  if btv.win.buf(left) ~= buf then
     error(PREFIX .. "split.open: the buffer must be in the current window", 2)
   end
+  -- Only the newest open shows, whichever reads its base first.
+  state.opening = (state.opening or 0) + 1
+  local opening = state.opening
   return btv.async(function()
     local got = btv.await(gather(buf))
+    if opening ~= state.opening then
+      return
+    end
+    -- The window it was asked in, though the focus may have moved while the base was
+    -- read: the base opens beside the buffer, not beside whatever has the focus now.
+    if not btv.win.is_valid(left) or btv.win.buf(left) ~= buf then
+      fail("the buffer's window closed or shows another buffer now")
+    end
     M.close()
     state.generation = state.generation + 1
-    local left = btv.win.current()
+    if btv.win.current() ~= left then
+      btv.win.set_current(left)
+      local message = PREFIX .. "the buffer's window never took the focus"
+      btv.await(btv.wait_for(function()
+        return btv.win.current() == left
+      end, { tries = 400, interval = 5, message = message }))
+    end
     state.buf, state.left = buf, left
     -- Wrapped or sliding lines would undo the alignment; the window gets its own back.
     state.saved = { wrap = btv.wo[left].wrap, scrollanim = btv.wo[left].scrollanim }

@@ -256,6 +256,11 @@ file's filetype:
     :GitShow :src/main.rs        the staged version of src/main.rs
 <
 
+With no argument it is the version the change marks compare against: at the
+merge base of `git.base` and `HEAD` when `git.merge_base` is on. The path is
+after the first colon outside braces, as git reads it, so `HEAD^{/fix:
+it}:a:b.txt` is `a:b.txt` at that commit.
+
 `q` closes it. Where you left each file at each revision is kept while the
 editor runs, so showing it again puts you back there.
 

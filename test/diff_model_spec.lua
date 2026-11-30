@@ -179,4 +179,63 @@ btv.test.describe("diff model", function()
     local panes = model.side_by_side(model.visible(lines, nil))
     expect(#panes[1]).to_equal(1)
   end)
+
+  -- The editor must never freeze: a change to every line of a big file (a reindent, a
+  -- formatter run) is one huge hunk, and pairing and marking each of its lines in Lua
+  -- would take seconds on every refresh. Past a budget of changed text, lines pair by
+  -- position with no marks.
+  btv.test.it("builds a whole-file change of a big file quickly", function()
+    local old, new = {}, {}
+    for i = 1, 50000 do
+      old[i] = "    local x" .. i .. " = foo(bar, baz) + " .. i
+      new[i] = "  local x" .. i .. " = foo(bar, baz) + " .. i
+    end
+    local started = os.clock()
+    local lines = model.build(old, new, { h(1, 50000, 1, 50000) })
+    expect(os.clock() - started < 1).to_equal(true)
+    expect(#lines).to_equal(100000)
+    -- Still side by side: each removed line beside the added one in its place.
+    expect(lines[1].pair).to_equal(lines[50001])
+    expect(model.pair({ "a", "b", "c" }, { "a!", "b!" })).to_equal({ 1, 2 })
+  end)
+
+  btv.test.it("builds many changed long lines quickly", function()
+    local old, new = {}, {}
+    for i = 1, 300 do
+      local words = {}
+      for k = 1, 300 do
+        words[k] = "w" .. ((i * 7 + k) % 97)
+      end
+      local s = table.concat(words, " ")
+      old[i] = "a" .. s .. " x"
+      new[i] = "b" .. s:gsub("w1 ", "q1 ") .. " y"
+    end
+    local started = os.clock()
+    model.build(old, new, { h(1, 300, 1, 300) })
+    expect(os.clock() - started < 1).to_equal(true)
+  end)
+
+  btv.test.it("pairs a hunk of many long lines quickly", function()
+    local chars = "abcdefghijklmnopqrstuvwxyz0123456789 .,;(){}"
+    local seed = 1
+    local function line()
+      local b = {}
+      for k = 1, 320 do
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        local c = seed % #chars + 1
+        b[k] = chars:sub(c, c)
+      end
+      return table.concat(b)
+    end
+    local old, new = {}, {}
+    for i = 1, 100 do
+      old[i] = line()
+    end
+    for i = 1, 99 do
+      new[i] = line()
+    end
+    local started = os.clock()
+    model.pair(old, new)
+    expect(os.clock() - started < 0.25).to_equal(true)
+  end)
 end)

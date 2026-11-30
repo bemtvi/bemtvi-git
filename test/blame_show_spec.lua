@@ -218,6 +218,24 @@ btv.test.describe(":GitShow", function()
     end)
   end)
 
+  btv.test.it("with no argument, shows the file at the diff base, merge base and all", function(t)
+    local dir = S.repo()
+    S.git(dir, "checkout", "-q", "-b", "topic")
+    S.git(dir, "checkout", "-q", "main")
+    S.write(dir, "mod.txt", "main moved on\n")
+    S.git(dir, "commit", "-q", "-am", "main moves")
+    S.git(dir, "checkout", "-q", "topic")
+    btv.o["git.base"] = "main"
+    btv.o["git.merge_base"] = true
+    t:cmd("edit " .. btv.utils.joinpath(dir, "mod.txt"))
+    t:cmd("GitShow")
+    -- The diff base is where topic forked off main, not main's tip.
+    t:wait_for(function()
+      return show.state() ~= nil
+    end)
+    expect(t:lines()).to_equal({ "one", "two", "three" })
+  end)
+
   btv.test.it("parses its argument", function()
     local root = "/r"
     expect(show.parse("", "/r/a.txt", root, "HEAD")).to_equal({ file = "/r/a.txt", rev = "HEAD" })
@@ -231,6 +249,23 @@ btv.test.describe(":GitShow", function()
       rev = ":0",
     })
     expect(show.parse(":2:b.txt", nil, root, "HEAD")).to_equal({ file = "/r/b.txt", rev = ":2" })
+    -- The path is after the first colon outside braces, as git splits it.
+    expect(show.parse("HEAD:a:b.txt", nil, root, "HEAD")).to_equal({
+      file = "/r/a:b.txt",
+      rev = "HEAD",
+    })
+    expect(show.parse(":2:a:b.txt", nil, root, "HEAD")).to_equal({
+      file = "/r/a:b.txt",
+      rev = ":2",
+    })
+    expect(show.parse("HEAD^{/fix: it}", "/r/a.txt", root, "HEAD")).to_equal({
+      file = "/r/a.txt",
+      rev = "HEAD^{/fix: it}",
+    })
+    expect(show.parse("HEAD^{/fix: it}:b.txt", nil, root, "HEAD")).to_equal({
+      file = "/r/b.txt",
+      rev = "HEAD^{/fix: it}",
+    })
     local ok = pcall(show.parse, "", nil, root, "HEAD")
     expect(ok).to_equal(false)
   end)

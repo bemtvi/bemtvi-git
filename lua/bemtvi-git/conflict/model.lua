@@ -26,8 +26,13 @@ local CHOICES = {
 }
 M.CHOICES = CHOICES
 
--- A marker line: the 7 characters alone, or followed by a space and a label.
+-- A marker line: the 7 characters alone, or followed by a space and a label. git ends
+-- the markers with the CRLF of the lines around them, which a file of mixed line endings
+-- keeps in the buffer.
 local function marker(line, chars)
+  if line:sub(-1) == "\r" then
+    line = line:sub(1, -2)
+  end
   if line == chars then
     return ""
   end

@@ -390,21 +390,13 @@ function M.jump()
     btv.echo("this diff is of " .. spec.new_rev .. ", not of the file on disk")
     return
   end
-  local line = file_line_here()
+  local line = file_line_here() or 1
   local file = spec.file
   M.close()
-  btv.open(file)
-  -- A file not loaded yet is read off the editor tick: place the cursor once it shows.
-  return btv
-    .wait_for(function()
-      local name = btv.buf.name(btv.buf.current())
-      return name and name ~= "" and btv.utils.normalize(name) == file
-    end, { tries = 400, interval = 5, message = PREFIX .. "the file never opened: " .. file })
-    :next(function()
-      local win = btv.win.current()
-      local count = btv.buf.line_count(btv.win.buf(win))
-      btv.win.set_cursor(win, math.min(line, math.max(count, 1)), 0)
-    end)
+  -- A located open: a file not loaded yet is read off the editor tick, and its cursor
+  -- placed once its text is in (its name shows before that, so waiting for the name
+  -- and setting the cursor then lands it on line 1).
+  btv.picker.edit({ path = file, row = line })
 end
 
 -- The file's place the cursor is at, to find again in the next layout.
@@ -754,8 +746,14 @@ function M.open(spec)
   if not spec.new_rev and spec.buf == nil then
     spec.buf = buffer_of(spec.file)
   end
+  -- Only the newest open shows, whichever reads its versions first.
+  state.opening = (state.opening or 0) + 1
+  local opening = state.opening
   return btv.async(function()
     local got = btv.await(gather(spec))
+    if opening ~= state.opening then
+      return
+    end
     closed()
     state.generation = state.generation + 1
     state.spec = spec
@@ -788,13 +786,17 @@ function M.refresh()
     return btv.promise.resolve()
   end
   local generation = state.generation
+  -- Only the newest refresh shows: an older one that resolves first would show text the
+  -- buffer no longer has, and bump the generation the newer one checks.
+  state.asked = (state.asked or 0) + 1
+  local asked = state.asked
   return btv
     .async(function()
       if spec.buf and not btv.buf.is_valid(spec.buf) then
         spec.buf = nil
       end
       local got = btv.await(gather(spec))
-      if generation ~= state.generation or state.spec ~= spec then
+      if generation ~= state.generation or state.spec ~= spec or asked ~= state.asked then
         return
       end
       state.generation = state.generation + 1
@@ -849,6 +851,10 @@ function M.base_changed()
     return
   end
   local layout = state.layout
+  -- The diffed buffer may be gone since: the file on disk then, as `refresh` does.
+  if spec.buf and not btv.buf.is_valid(spec.buf) then
+    spec.buf = nil
+  end
   M.open(spec)
     :next(function()
       return M.layout(layout)

@@ -58,4 +58,32 @@ function S.repo()
   return dir
 end
 
+-- Hold back the replies of `btv.git.diff_file`: the call made next after `delay(ms)` resolves
+-- `ms` later than it would. Returns `delay, restore`; `restore()` puts `diff_file` back. For a
+-- refresh that resolves after a newer one.
+function S.delay_diffs()
+  local real = btv.git.diff_file
+  local pending = nil
+  btv.git.diff_file = function(...)
+    local ms = pending
+    pending = nil
+    local p = real(...)
+    if not ms then
+      return p
+    end
+    return p:next(function(v)
+      return btv.promise.new(function(resolve)
+        btv.timer(function()
+          resolve(v)
+        end, ms)
+      end)
+    end)
+  end
+  return function(ms)
+    pending = ms
+  end, function()
+    btv.git.diff_file = real
+  end
+end
+
 return S

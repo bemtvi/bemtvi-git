@@ -232,29 +232,21 @@ M.REFINE_SIMILARITY = 0.6
 function M.tokens(line)
   local out = {}
   local i, n = 1, #line
+  local find = string.find
   while i <= n do
-    local c = line:byte(i)
-    local j, kind = i, nil
-    if c == 32 or c == 9 or c == 13 or c == 10 or c == 12 or c == 11 then
-      kind = "space"
-      while j <= n and line:sub(j, j):match("%s") do
-        j = j + 1
-      end
-    elseif c >= 128 or line:sub(i, i):match("[%w_]") then
+    -- A run is found by one anchored pattern, not a character at a time: this runs on
+    -- every changed line of a diff, and a whole-file change is every line of the file.
+    local kind, j = "space", nil
+    local _, e = find(line, "^[ \t\r\n\f\v]+", i)
+    if not e then
       kind = "word"
-      while j <= n do
-        local b = line:byte(j)
-        if b >= 128 or line:sub(j, j):match("[%w_]") then
-          j = j + 1
-        else
-          break
-        end
+      _, e = find(line, "^[%w_\128-\255]+", i)
+      if not e then
+        kind, e = "punct", i
       end
-    else
-      kind = "punct"
-      j = i + 1
     end
-    out[#out + 1] = { text = line:sub(i, j - 1), s = i - 1, e = j - 1, kind = kind }
+    j = e + 1
+    out[#out + 1] = { text = line:sub(i, e), s = i - 1, e = e, kind = kind }
     i = j
   end
   return out
@@ -271,11 +263,21 @@ function M.profile(line)
     end
   end
   local pairs_, npairs = {}, 0
-  local chars = chars_of(line, char_starts(line))
-  for k = 1, #chars - 1 do
-    local bigram = chars[k] .. chars[k + 1]
-    pairs_[bigram] = (pairs_[bigram] or 0) + 1
-    npairs = npairs + 1
+  if not line:find("[\128-\255]") then
+    -- ASCII: a character is a byte, and a pair is two of them.
+    local sub = string.sub
+    for k = 1, #line - 1 do
+      local bigram = sub(line, k, k + 1)
+      pairs_[bigram] = (pairs_[bigram] or 0) + 1
+    end
+    npairs = math.max(#line - 1, 0)
+  else
+    local chars = chars_of(line, char_starts(line))
+    for k = 1, #chars - 1 do
+      local bigram = chars[k] .. chars[k + 1]
+      pairs_[bigram] = (pairs_[bigram] or 0) + 1
+      npairs = npairs + 1
+    end
   end
   return { words = words, nwords = nwords, pairs = pairs_, npairs = npairs }
 end

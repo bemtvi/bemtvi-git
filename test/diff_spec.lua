@@ -378,4 +378,101 @@ btv.test.describe(":GitDiff", function()
       return fenced() == "4,5,6"
     end)
   end)
+
+  -- A refresh asked for while an older one is still reading must win, even when the
+  -- older one resolves first: else the diff shows text the buffer no longer has.
+  btv.test.it("shows the newest refresh when an older one resolves first", function(t)
+    local refresh_ms = diff.REFRESH_MS
+    diff.REFRESH_MS = 100000 -- only the refreshes asked for here
+    local delay, restore = S.delay_diffs()
+    local ok, err = pcall(function()
+      open_repo_file(t)
+      local buf = btv.buf.current()
+      t:cmd("GitDiff")
+      expect_pane(t, 1, { "⋯ 12 unchanged lines" })
+      btv.await(btv.buf.set_lines(buf, 0, 0, false, { "A" }))
+      delay(150)
+      diff.refresh()
+      btv.await(btv.buf.set_lines(buf, 0, 0, false, { "B" }))
+      delay(500)
+      local done = false
+      diff.refresh():next(function()
+        done = true
+      end)
+      t:wait_for(function()
+        return done
+      end, { tries = 200, interval = 10 })
+      expect_pane(t, 1, { "B", "A", "l1", "l2", "l3", "⋯ 9 unchanged lines" })
+    end)
+    restore()
+    diff.REFRESH_MS = refresh_ms
+    if not ok then
+      error(err, 0)
+    end
+  end)
+
+  btv.test.it("shows the newest of two opens, whichever reads first", function(t)
+    local delay, restore = S.delay_diffs()
+    local ok, err = pcall(function()
+      local dir = open_repo_file(t)
+      local other = S.write(dir, "g.txt", "g1\n")
+      delay(400)
+      diff.open({ file = btv.utils.joinpath(dir, "f.txt") })
+      local done = false
+      diff.open({ file = other }):next(function()
+        done = true
+      end)
+      t:wait_for(function()
+        return done
+      end, { tries = 200, interval = 10 })
+      -- The older open resolves after the newer one, and must not replace it.
+      local wait = false
+      btv.timer(function()
+        wait = true
+      end, 600)
+      t:wait_for(function()
+        return wait
+      end, { tries = 200, interval = 10 })
+      expect(diff.state().title:match("^g%.txt") ~= nil).to_equal(true)
+    end)
+    restore()
+    if not ok then
+      error(err, 0)
+    end
+  end)
+
+  btv.test.it("follows a base change after the diffed buffer is gone", function(t)
+    local dir, path = open_repo_file(t)
+    local buf = btv.buf.current()
+    S.write(dir, "f.txt", "NEW\n" .. TWELVE_TEXT)
+    S.git(dir, "commit", "-q", "-am", "new")
+    t:cmd("edit! " .. path)
+    t:cmd("GitDiff")
+    expect_pane(t, 1, { "⋯ 13 unchanged lines" })
+    btv.await(btv.cmd("bwipeout! " .. buf))
+    t:wait_for(function()
+      return not btv.buf.is_valid(buf)
+    end)
+    -- Against the commit before, the file on disk has a line added.
+    btv.o["git.base"] = "HEAD~1"
+    expect_pane(t, 1, { "NEW", "l1", "l2", "l3", "⋯ 9 unchanged lines" })
+  end)
+
+  btv.test.it("diffs and opens a file whose name has spaces and ex specials", function(t)
+    local dir = S.repo()
+    local path = S.write(dir, "a b%#.txt", TWELVE_TEXT)
+    S.git(dir, "add", "-A")
+    S.git(dir, "commit", "-q", "-m", "odd name")
+    S.write(dir, "a b%#.txt", "l1\nTWO\n" .. table.concat(TWELVE, "\n", 3) .. "\n")
+    btv.await(diff.open({ file = path }))
+    expect_pane(t, 1, { "l1", "l2", "TWO", "l3", "l4", "l5", "⋯ 7 unchanged lines" })
+    t:wait_for(function()
+      return pane_count() == 1
+    end)
+    t:feed("3G<CR>")
+    t:wait_for(function()
+      return diff.state() == nil and btv.buf.name(btv.buf.current()) == path
+    end)
+    expect(btv.win.call(btv.win.current(), btv.win.saveview).lnum).to_equal(2)
+  end)
 end)

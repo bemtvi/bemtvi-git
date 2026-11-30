@@ -75,6 +75,7 @@ local state = {
   active = false,
   follow = nil,
   moved = nil,
+  gone = nil,
   shown = false,
 }
 
@@ -280,6 +281,10 @@ local function forget()
     btv.autocmd.del(state.moved)
     state.moved = nil
   end
+  if state.gone then
+    btv.autocmd.del(state.gone)
+    state.gone = nil
+  end
   state.views, state.panes, state.segments = {}, nil, nil
   state.buf, state.file, state.expected, state.syntax = nil, nil, nil, nil
   state.choices, state.active, state.shown, state.order = {}, false, false, {}
@@ -482,15 +487,17 @@ function M.choose(name)
     fail("unknown choice: " .. tostring(name))
   end
   local first, count = model.span(state.segments, state.choices, index)
+  local c = model.conflicts(state.segments)[index]
+  local lines = name ~= "undo" and model.CHOICES[name](c) or c.raw
+  -- The edit first: a buffer that refuses it (no longer modifiable) raises here, and the
+  -- view's state stays the buffer's.
+  btv.buf.set_lines(state.buf, first - 1, first - 1 + count, false, lines)
   state.choices[index] = name ~= "undo" and name or nil
   forget_choice(index)
   if name ~= "undo" then
     state.order[#state.order + 1] = index
   end
-  local c = model.conflicts(state.segments)[index]
-  local lines = state.choices[index] and model.CHOICES[name](c) or c.raw
   state.expected = model.result(state.segments, state.choices)
-  btv.buf.set_lines(state.buf, first - 1, first - 1 + count, false, lines)
   state.generation = state.generation + 1
   state.syntax = nil
   render(region.first)
@@ -576,7 +583,8 @@ function M.open(buf)
     local lines = btv.buf.lines(buf, 0, -1, false)
     local segments = model.parse(lines)
     if #model.conflicts(segments) == 0 then
-      fail("no conflict markers in " .. (btv.buf.name(buf) or "this buffer"))
+      local name = btv.buf.name(buf)
+      fail("no conflict markers in " .. (name ~= "" and name or "this buffer"))
     end
     if not btv.bo[buf].modifiable then
       fail("can't resolve conflicts in a buffer that isn't modifiable")
@@ -595,6 +603,21 @@ function M.open(buf)
         end,
       })
     end
+    -- The buffer gone: there is nothing left to resolve. (A global handler, so `forget`
+    -- can drop it whether or not the buffer's own autocmds went with it.)
+    state.gone = btv.on("BufDelete", {}, function(a)
+      if a.buf == buf and state.buf == buf then
+        btv.on_next_tick(function()
+          if state.buf == buf then
+            closed()
+            btv.notify(
+              PREFIX .. "the conflicted buffer was closed, and the conflict view with it",
+              btv.log.levels.WARN
+            )
+          end
+        end)
+      end
+    end)
     -- An edit made in the buffer itself: read the conflicts again.
     state.follow = btv.on({ "TextChanged", "TextChangedI" }, { buffer = buf }, function()
       btv.on_next_tick(function()

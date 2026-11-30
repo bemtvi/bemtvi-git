@@ -251,4 +251,65 @@ btv.test.describe(":GitDiffSplit", function()
       return fenced() == "3,4,5"
     end)
   end)
+
+  -- A refresh asked for while an older one is still reading must win, even when the
+  -- older one resolves first: else the base stays lined up with text the buffer no
+  -- longer has.
+  btv.test.it("shows the newest refresh when an older one resolves first", function(t)
+    local refresh_ms = split.REFRESH_MS
+    split.REFRESH_MS = 100000 -- only the refreshes asked for here
+    local delay, restore = S.delay_diffs()
+    local ok, err = pcall(function()
+      local _, buf = open_file(t, 3)
+      t:cmd("GitDiffSplit")
+      base_is(t, { "l1", "l2", "l3" })
+      t:feed("ggOA<Esc>")
+      t:wait_for(function()
+        return btv.buf.lines(buf, 0, 1, false)[1] == "A"
+      end)
+      delay(150)
+      split.refresh()
+      t:feed("ggOB<Esc>")
+      t:wait_for(function()
+        return btv.buf.lines(buf, 0, 1, false)[1] == "B"
+      end)
+      delay(500)
+      local done = false
+      split.refresh():next(function()
+        done = true
+      end)
+      t:wait_for(function()
+        return done
+      end, { tries = 200, interval = 10 })
+      base_is(t, { "", "", "l1", "l2", "l3" })
+    end)
+    restore()
+    split.REFRESH_MS = refresh_ms
+    if not ok then
+      error(err, 0)
+    end
+  end)
+
+  btv.test.it("splits the buffer's window, even when the focus moved meanwhile", function(t)
+    local delay, restore = S.delay_diffs()
+    local ok, err = pcall(function()
+      local _, buf = open_file(t, 3)
+      local win = btv.win.current()
+      delay(300)
+      t:cmd("GitDiffSplit")
+      -- Another window takes the focus while the base is read.
+      t:cmd("vnew")
+      t:wait_for(function()
+        return btv.win.current() ~= win
+      end)
+      t:wait_for(split.state, { tries = 200, interval = 10 })
+      local s = split.state()
+      expect(s.left).to_equal(win)
+      expect(btv.win.buf(s.left)).to_equal(buf)
+    end)
+    restore()
+    if not ok then
+      error(err, 0)
+    end
+  end)
 end)
