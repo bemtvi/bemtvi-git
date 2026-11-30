@@ -14,7 +14,8 @@ you choose, per workspace if you like.
 - **`:GitBlame`** and **`:GitShow`** — who last changed each line, headed by commit in the gutter;
   a file as any revision has it.
 - **Change marks** — every buffer's added, changed and removed lines in the gutter and as a line
-  background, following unsaved edits.
+  background, following unsaved edits; `]c` / `[c` (or `:GitNextChange` / `:GitPrevChange`) move
+  between them.
 - **A per-workspace diff base** — `HEAD` by default; set `git.base` to `origin/main` (and
   `git.merge_base` to compare against where you branched) for one workspace with `btv.wso`.
 

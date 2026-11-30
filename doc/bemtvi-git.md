@@ -257,6 +257,13 @@ either, and the plugin says so once: git splits lines on LF only, so to git the 
 line, and its changes would not land on the editor's rows. A file in another encoding (latin1, a
 BOM) is compared in that encoding, so only the lines you changed are marked.
 
+Move between the changes of a buffer with `]c` and `[c` in Normal mode (they take a count), or with
+`:GitNextChange` and `:GitPrevChange`. The cursor lands on the change's first line, or for removed
+lines on the line the removal is marked on, and the message says which change it is
+(`change 2/5`). At either end it stays put and says there is no next or previous change. The diff
+and conflict views keep their own `]c` / `[c`. To keep `]c` / `[c` free for something else, pass
+`change_keys = false` to `setup()` and map the commands yourself.
+
 Turn either half off with an option, or leave untracked files unmarked:
 
 ```lua
@@ -301,6 +308,7 @@ require("bemtvi-git").setup({
   change_signs = true,    -- default for git.change_signs
   change_lines = true,    -- default for git.change_lines
   untracked_changes = true, -- default for git.untracked_changes
+  change_keys = true,     -- map ]c / [c to the next / previous change
   diff_layout = "unified",  -- default for git.diff_layout ("unified" or "side_by_side")
   diff_context = 3,       -- default for git.diff_context
 })

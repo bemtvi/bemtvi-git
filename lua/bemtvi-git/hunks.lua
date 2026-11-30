@@ -241,6 +241,66 @@ function M.get(buf)
   return s.hunks
 end
 
+-- The row (1-based) a hunk is reached at, the row its first mark is on: its first new
+-- line, or for a removal the line below the gap (the line above at the end of a buffer
+-- of `line_count` lines).
+local function hunk_row(h, line_count)
+  if h.new_count > 0 then
+    return h.new_start
+  end
+  return math.max(1, math.min(h.new_start + 1, line_count))
+end
+
+-- `go(where, count)`: move the cursor of the current window to a change of its buffer,
+-- `"next"` or `"prev"` (`count` of them, default 1, as far as there are), and say which
+-- it is (`change 2/5`). Past either end it stays, and says so; in a buffer with no
+-- changes (or none known: no repository, an ignored file) it says that.
+function M.go(where, count)
+  if where ~= "next" and where ~= "prev" then
+    error(PREFIX .. "can't go to: " .. tostring(where), 2)
+  end
+  count = math.max(1, math.floor(tonumber(count) or 1))
+  local win = btv.win.current()
+  local buf = btv.win.buf(win)
+  local list = M.get(buf) or {}
+  if #list == 0 then
+    btv.echo("no changes")
+    return
+  end
+  local line_count = btv.buf.line_count(buf)
+  local at = btv.cursor.get(win)[1]
+  local target, index
+  if where == "next" then
+    for i, h in ipairs(list) do
+      local r = hunk_row(h, line_count)
+      if r > at then
+        target, index = r, i
+        count = count - 1
+        if count == 0 then
+          break
+        end
+      end
+    end
+  else
+    for i = #list, 1, -1 do
+      local r = hunk_row(list[i], line_count)
+      if r < at then
+        target, index = r, i
+        count = count - 1
+        if count == 0 then
+          break
+        end
+      end
+    end
+  end
+  if not target then
+    btv.echo(where == "next" and "no next change" or "no previous change")
+    return
+  end
+  btv.win.set_cursor(win, target, 0)
+  btv.echo(string.format("change %d/%d", index, #list))
+end
+
 -- Whether the plugin holds any state for `buf` (for the specs: a buffer gone from the
 -- editor must leave none behind).
 function M._tracked(buf)

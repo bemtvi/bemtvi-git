@@ -33,6 +33,25 @@ btv.test.describe("setup", function()
     expect(err:find("base must name a revision", 1, true) ~= nil).to_be(true)
   end)
 
+  btv.test.it("maps ]c and [c, unless change_keys is false", function(t)
+    local function mapped()
+      local out = {}
+      for _, m in ipairs(t:keymaps("n")) do
+        if (m.lhs == "]c" or m.lhs == "[c") and m.buffer ~= true and (m.buffer or 0) == 0 then
+          out[#out + 1] = m.lhs
+        end
+      end
+      table.sort(out)
+      return out
+    end
+    require("bemtvi-git").setup({})
+    expect(mapped()).to_equal({ "[c", "]c" })
+    require("bemtvi-git").setup({ change_keys = false })
+    expect(mapped()).to_equal({})
+    require("bemtvi-git").setup({})
+    expect(mapped()).to_equal({ "[c", "]c" })
+  end)
+
   btv.test.it("keeps the user's options when the plugin/ script runs after init.lua", function()
     -- An unmanaged plugin's `plugin/` scripts are sourced after `init.lua`, so the
     -- user's own setup() has already run by the time the auto-setup does.

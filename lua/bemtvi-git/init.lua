@@ -50,6 +50,7 @@ local OPTS = {
   change_signs = "boolean",
   change_lines = "boolean",
   untracked_changes = "boolean",
+  change_keys = "boolean",
   diff_layout = "string",
   diff_context = "number",
 }
@@ -65,6 +66,30 @@ local function message(e)
   return type(e) == "table" and (e.message or e.code) or tostring(e)
 end
 local configured = false
+-- Whether `]c` / `[c` are mapped by us (so a later `setup{ change_keys = false }` can
+-- take them back).
+local keys_mapped = false
+
+-- `]c` / `[c` in Normal mode, with a count; the diff views' own maps win in their panes.
+local CHANGE_KEYS = {
+  { "]c", "next", "next git change" },
+  { "[c", "prev", "previous git change" },
+}
+local function map_change_keys(on)
+  if on == keys_mapped then
+    return
+  end
+  for _, k in ipairs(CHANGE_KEYS) do
+    if on then
+      btv.keymap.set("n", k[1], function()
+        hunks.go(k[2], btv.v.count1)
+      end, { desc = k[3] })
+    else
+      pcall(btv.keymap.del, "n", k[1])
+    end
+  end
+  keys_mapped = on
+end
 
 -- The base moved: the change marks and an open diff follow it.
 local function base_changed()
@@ -81,6 +106,7 @@ end
 -- opts.change_signs   default for git.change_signs   (default true)
 -- opts.change_lines   default for git.change_lines   (default true)
 -- opts.untracked_changes  default for git.untracked_changes  (default true)
+-- opts.change_keys    map ]c / [c to the next / previous change (default true)
 -- opts.diff_layout    default for git.diff_layout    (default "unified")
 -- opts.diff_context   default for git.diff_context   (default 3)
 -- ```
@@ -167,6 +193,13 @@ function M.setup(opts)
   btv.command("GitChanges", function()
     picker.open()
   end, { desc = "Pick a file changed against the git diff base" })
+  btv.command("GitNextChange", function()
+    hunks.go("next")
+  end, { desc = "Go to the next changed line against the git diff base" })
+  btv.command("GitPrevChange", function()
+    hunks.go("prev")
+  end, { desc = "Go to the previous changed line against the git diff base" })
+  map_change_keys(opts.change_keys ~= false)
   btv.command("GitDiff", function(args)
     -- In a diff pane, no argument is the diffed file again (against the current base).
     local file = args.args ~= "" and args.args
